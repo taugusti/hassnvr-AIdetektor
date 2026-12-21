@@ -46,3 +46,13 @@ Værktøjer: `status`, `get_config`, `set_camera`, `remove_camera`, `recent_even
 ## Licens
 
 Modellerne i `models/` er Ultralytics YOLO11 (AGPL-3.0), eksporteret til OpenVINO FP16, 640×640.
+
+Målt 21/12-2026 på NUC'en (i5-1240P, grafik i UHD-tilstand pga. ét RAM-modul, inkl. Python-forbehandling):
+
+| Model | LATENCY | THROUGHPUT |
+|---|---|---|
+| yolo11s | 31 billeder/s | 38 billeder/s |
+| yolo11n | 71 billeder/s | 87 billeder/s |
+
+Standard: yolo11s, THROUGHPUT, 3 billeder/s pr. kamera (8 kameraer = 24 billeder/s).
+OpenVINO's automatiske batching er slået fra på GPU – den ventede op til 1 s på at fylde en batch.

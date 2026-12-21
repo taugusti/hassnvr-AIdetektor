@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -31,7 +31,7 @@ class Engine:
         self.cfg = cfg
         self.started = time.time()
         self.detector = Detector(cfg.resolve(cfg.data["model"]), cfg.data["device"], int(cfg.data["imgsz"]),
-                                 cfg.data.get("perf_hint", "LATENCY"), int(cfg.data.get("infer_requests", 4)))
+                                 cfg.data.get("perf_hint", "THROUGHPUT"), int(cfg.data.get("infer_requests", 4)))
         self.readers: dict[str, CameraReader] = {}
         self.trackers: dict[str, Tracker] = {}
         self.next_due: dict[str, float] = {}

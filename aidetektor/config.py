@@ -23,7 +23,7 @@ CAMERA_DEFAULTS = {
     "url": "",                     # explicit RTSP URL without credentials (overrides host/type)
     "username": "",                # empty -> defaults.username
     "classes": ["person", "animal"],
-    "fps": 4,
+    "fps": 3,
     "min_score": 0.45,             # per-detection score before tracking
     "min_hits": 3,                 # frames an object must be seen in
     "move_rel": 0.35,              # movement needed, relative to the object's size
@@ -37,7 +37,7 @@ DEFAULTS = {
     "model": "models/yolo11s_openvino_model",
     "device": "GPU",
     "imgsz": 640,
-    "perf_hint": "LATENCY",       # LATENCY or THROUGHPUT
+    "perf_hint": "THROUGHPUT",    # THROUGHPUT (GPU, no auto-batching) or LATENCY
     "infer_requests": 4,
     "mcp": {"host": "0.0.0.0", "port": 8765},
     "mqtt": {"host": "10.99.98.216", "port": 1883, "prefix": "hassnvr_aidetektor", "discovery": "homeassistant"},
