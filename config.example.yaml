@@ -1,0 +1,65 @@
+# Kopieres til config.yaml af install.ps1 (findes config.yaml, røres den ikke).
+# Kodeord ligger IKKE her, men i secrets.json (oprettes med scripts/setup-secrets.ps1).
+model: models/yolo11s_openvino_model
+device: GPU            # GPU = NUC'ens Intel-grafik; CPU som reserve
+imgsz: 640
+mcp:
+  host: 0.0.0.0
+  port: 8765
+mqtt:
+  host: 10.99.98.216   # Home Assistant / Mosquitto
+  port: 1883
+  prefix: hassnvr_aidetektor
+  discovery: homeassistant
+snapshots:
+  path: D:/nvr/aidetektor
+  keep_days: 30
+defaults:
+  username: admin
+cameras:
+  indkorsel:
+    name: Indkørsel
+    type: milesight
+    host: 10.99.98.125
+    classes: [person, vehicle, animal]
+  dorklokke:
+    name: Dørklokke
+    type: reolink
+    host: 10.99.98.239
+    classes: [person, animal]
+  gardhave:
+    name: Gårdhave
+    type: milesight
+    host: 10.99.98.249
+    classes: [person, animal]
+  terrasse_ost:
+    name: Terrasse øst
+    type: milesight
+    host: 10.99.98.205
+    classes: [person, animal]
+  ost:
+    name: Øst
+    type: hikvision
+    url: rtsp://10.99.98.75:554/Streaming/Channels/103
+    classes: [person, animal]
+  terrasse_vest:
+    name: Terrasse vest
+    type: hikvision
+    host: 10.99.98.146
+    classes: [person, animal]
+  nordost:
+    name: Nordøst
+    type: hikvision
+    host: 10.99.98.113
+    classes: [person, animal]
+  hobbyrum:
+    name: Hobbyrum
+    type: hikvision
+    host: 10.99.98.237
+    classes: [person]
+  vest:
+    name: Vest
+    type: milesight
+    host: 10.99.98.52
+    enabled: false     # offline ved sidste tjek
+    classes: [person, animal]

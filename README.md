@@ -1,0 +1,48 @@
+# hassnvr-AIdetektor
+
+Lokal AI-detektor til [hassnvr](https://github.com/taugusti/hassnvr). Den kører på Windows-hosten (Intel NUC) og ikke i
+Home Assistant-VM'en, så den kan bruge NUC'ens Intel-grafik via OpenVINO.
+
+```
+kameraer (substreams, RTSP) ──► YOLO11 (OpenVINO, GPU) ──► sporing + bevægelseskrav ──► MQTT ──► Home Assistant
+                                                                       │                      binary_sensor.hassnvr_aidetektor_<kamera>_<gruppe>
+                                                                       └─► billede af hændelsen i D:\nvr\aidetektor  (= /media/nvr/aidetektor i HA)
+MCP-server (http://<nuc>:8765/mcp, Bearer-token) ──► status, indstillinger, billeder, test-detektion
+```
+
+* **Grupper:** `person`, `vehicle` (cykel, bil, motorcykel, bus, lastbil), `animal` (hund, hest, får, ko, bjørn), `small_animal` (kat).
+  Rådyr findes ikke som klasse i COCO-modellen; de bliver typisk fanget som en af dyreklasserne eller misset.
+* **Bevægelseskrav:** et objekt giver først hændelse, når det er set i `min_hits` billeder og har flyttet sig mere end
+  `move_rel` × sin egen størrelse. Parkerede biler giver derfor ingen hændelse, men en parkeret bil der kører væk gør.
+* **Hændelse slutter** `hold_seconds` efter sidste bevægelse.
+* **Udelukkelseszoner:** polygoner i 0..1-koordinater; et objekt hvis fodpunkt (midt på boksens bund) ligger i en zone ignoreres.
+
+## Installation (som administrator på NUC'en)
+
+```powershell
+irm https://raw.githubusercontent.com/taugusti/hassnvr-AIdetektor/main/scripts/install.ps1 -OutFile $env:TEMP\install.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\install.ps1
+powershell -ExecutionPolicy Bypass -File C:\hassnvr-aidetektor\scripts\setup-secrets.ps1   # kodeord til kameraer og MQTT
+```
+
+Kræver Python 3.12 i `C:\Program Files\Python312`. Install-scriptet bruges også til opdatering; `config.yaml` og
+`secrets.json` røres ikke. Detektoren kører som planlagt opgave `hassnvr-aidetektor` (SYSTEM, ved opstart, genstartes ved fejl).
+
+Filer i `C:\hassnvr-aidetektor`: `config.yaml` (indstillinger, kan ændres via MCP), `secrets.json` (kodeord + MCP-token,
+kun SYSTEM/Administrators), `events.jsonl`, `aidetektor.log`.
+
+## MCP
+
+`http://10.99.98.213:8765/mcp` (streamable HTTP), header `Authorization: Bearer <mcp_token fra secrets.json>`.
+Firewall: kun fra 10.99.98.0/24. `GET /health` svarer `ok` uden token.
+
+Værktøjer: `status`, `get_config`, `set_camera`, `remove_camera`, `recent_events`, `event_image`, `snapshot`,
+`detect_now`, `set_global`, `logs`, `restart`.
+
+## Ydelse
+
+`venv\Scripts\python.exe scripts\bench.py --device GPU --model models/yolo11s_openvino_model`
+
+## Licens
+
+Modellerne i `models/` er Ultralytics YOLO11 (AGPL-3.0), eksporteret til OpenVINO FP16, 640×640.

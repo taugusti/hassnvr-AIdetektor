@@ -1,0 +1,35 @@
+from aidetektor.detector import Det
+from aidetektor.tracker import Tracker
+
+
+def det(x, group="vehicle"):
+    return Det(2, "car", group, 0.9, (x, 100, x + 100, 160))
+
+
+def run(xs, **kw):
+    tr, events = Tracker(), []
+    args = dict(min_hits=3, max_misses=3, move_rel=0.35, require_movement=True)
+    args.update(kw)
+    for i, x in enumerate(xs):
+        events += tr.update([det(x)], now=1000 + i, **args)
+    return tr, events
+
+
+def test_parked_car_never_triggers():
+    tr, ev = run([200] * 20)
+    assert ev == [] and tr.active_groups(15, True, now=1020) == {}
+
+
+def test_moving_car_triggers_once():
+    tr, ev = run([200 + 20 * i for i in range(10)])
+    assert len(ev) == 1
+
+
+def test_parked_car_that_drives_away_triggers():
+    tr, ev = run([200] * 10 + [200 + 25 * i for i in range(1, 6)])
+    assert len(ev) == 1
+
+
+def test_no_movement_requirement():
+    tr, ev = run([200] * 5, require_movement=False)
+    assert len(ev) == 1

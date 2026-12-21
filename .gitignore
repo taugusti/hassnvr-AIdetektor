@@ -1,0 +1,7 @@
+config.yaml
+secrets.json
+events.jsonl
+*.log
+venv/
+__pycache__/
+*.tmp

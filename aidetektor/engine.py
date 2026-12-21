@@ -1,0 +1,205 @@
+"""Ties cameras, detector, tracker and MQTT together."""
+from __future__ import annotations
+
+import collections
+import json
+import logging
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .camera import CameraReader
+from .config import Config
+from .detector import Det, Detector, draw
+from .mqtt import Mqtt
+from .tracker import Tracker
+
+LOG = logging.getLogger("engine")
+VERSION = "0.1.0"
+
+
+def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
+    return cv2.pointPolygonTest(np.array(poly, np.float32), (float(x), float(y)), False) >= 0
+
+
+class Engine:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.started = time.time()
+        self.detector = Detector(cfg.resolve(cfg.data["model"]), cfg.data["device"], int(cfg.data["imgsz"]))
+        self.readers: dict[str, CameraReader] = {}
+        self.trackers: dict[str, Tracker] = {}
+        self.next_due: dict[str, float] = {}
+        self.last_dets: dict[str, list[Det]] = {}
+        self.last_frame_used: dict[str, float] = {}
+        self.events: collections.deque = collections.deque(maxlen=500)
+        self.events_path = cfg.root / "events.jsonl"
+        self._load_events()
+        sec = cfg.secrets
+        self.mqtt = Mqtt(cfg.data["mqtt"], sec.get("mqtt_user", ""), sec.get("mqtt_password", ""))
+        self.lock = threading.RLock()
+        self.loops = 0
+        self._stop = threading.Event()
+
+    # ---------- lifecycle ----------
+    def start(self) -> None:
+        self.mqtt.start()
+        self.apply_cameras()
+        threading.Thread(target=self._loop, daemon=True, name="engine").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        for r in self.readers.values():
+            r.stop()
+        self.mqtt.stop()
+
+    def apply_cameras(self) -> None:
+        """(Re)start readers to match config; publish MQTT entities."""
+        with self.lock:
+            cams = self.cfg.data["cameras"]
+            for cid in list(self.readers):
+                url = self.cfg.rtsp_url(cid) if cid in cams else None
+                if cid not in cams or not cams[cid]["enabled"] or self.readers[cid].url != url:
+                    self.readers.pop(cid).stop()
+            for cid, cam in cams.items():
+                if cam["enabled"] and cid not in self.readers:
+                    r = CameraReader(cid, self.cfg.rtsp_url(cid))
+                    r.start()
+                    self.readers[cid] = r
+                    self.trackers[cid] = Tracker()
+            self.mqtt.set_entities(
+                {cid: cam.get("name", cid) for cid, cam in cams.items() if cam["enabled"]},
+                {cid: [g for g in cam["classes"]] for cid, cam in cams.items()})
+
+    # ---------- main loop ----------
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self._tick()
+            except Exception:  # noqa: BLE001
+                LOG.exception("tick failed")
+                time.sleep(1)
+            time.sleep(0.02)
+
+    def _tick(self) -> None:
+        now = time.time()
+        batch: list[tuple[str, np.ndarray]] = []
+        with self.lock:
+            for cid, r in self.readers.items():
+                if now < self.next_due.get(cid, 0):
+                    continue
+                frame, ft = r.latest()
+                if frame is None or ft == self.last_frame_used.get(cid) or now - ft > 5:
+                    continue
+                cam = self.cfg.camera(cid)
+                self.next_due[cid] = now + 1.0 / max(0.2, float(cam["fps"]))
+                self.last_frame_used[cid] = ft
+                batch.append((cid, frame))
+        if not batch:
+            time.sleep(0.03)
+            self._update_states(now)
+            return
+        min_score = min(float(self.cfg.camera(c)["min_score"]) for c, _ in batch)
+        results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.25))
+        self.loops += 1
+        for (cid, frame), dets in zip(batch, results):
+            self._process(cid, frame, dets, now)
+        self._update_states(now)
+
+    def filter(self, cid: str, frame: np.ndarray, dets: list[Det]) -> list[Det]:
+        cam = self.cfg.camera(cid)
+        h, w = frame.shape[:2]
+        out = []
+        for d in dets:
+            if d.group not in cam["classes"] or d.score < float(cam["min_score"]):
+                continue
+            x1, y1, x2, y2 = d.box
+            if (x2 - x1) * (y2 - y1) / (w * h) < float(cam["min_area"]):
+                continue
+            fx, fy = (x1 + x2) / 2 / w, y2 / h
+            if any(point_in_poly(fx, fy, z) for z in cam["exclude_zones"]):
+                continue
+            out.append(d)
+        return out
+
+    def _process(self, cid: str, frame: np.ndarray, raw: list[Det], now: float) -> None:
+        cam = self.cfg.camera(cid)
+        dets = self.filter(cid, frame, raw)
+        self.last_dets[cid] = dets
+        tr = self.trackers.setdefault(cid, Tracker())
+        fps = max(0.2, float(cam["fps"]))
+        new = tr.update(dets, min_hits=int(cam["min_hits"]), max_misses=max(2, int(fps * 3)),
+                        move_rel=float(cam["move_rel"]), require_movement=bool(cam["require_movement"]),
+                        now=now)
+        for t in new:
+            self._event(cid, frame, dets, t, now)
+
+    def _event(self, cid, frame, dets, track, now) -> None:
+        cam = self.cfg.camera(cid)
+        ev = {"id": f"{cid}-{int(now * 1000)}-{track.id}", "time": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+              "ts": now, "camera": cid, "camera_name": cam.get("name", cid), "group": track.group,
+              "class": track.name, "score": round(track.best_score, 3), "track": track.id, "image": None}
+        snap = self.cfg.data.get("snapshots", {})
+        if snap.get("path"):
+            try:
+                d = Path(snap["path"]) / cid / datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+                d.mkdir(parents=True, exist_ok=True)
+                p = d / f"{datetime.fromtimestamp(now).strftime('%H%M%S')}-{track.group}-{track.id}.jpg"
+                cv2.imwrite(str(p), draw(frame, dets, cam["exclude_zones"]), [cv2.IMWRITE_JPEG_QUALITY, 85])
+                ev["image"] = str(p)
+            except OSError as exc:
+                LOG.warning("snapshot failed: %s", exc)
+        LOG.info("EVENT %s %s %s %.2f", cid, track.group, track.name, track.best_score)
+        self.events.append(ev)
+        try:
+            with self.events_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def _update_states(self, now: float) -> None:
+        for cid, cam in self.cfg.data["cameras"].items():
+            if not cam["enabled"] or cid not in self.trackers:
+                continue
+            active = self.trackers[cid].active_groups(float(cam["hold_seconds"]), bool(cam["require_movement"]), now)
+            for g in cam["classes"]:
+                tracks = active.get(g, [])
+                on = bool(tracks)
+                attrs = None
+                if on or self.mqtt.state.get((cid, g)):
+                    attrs = {"objects": [t.name for t in tracks], "score": max((t.best_score for t in tracks), default=0),
+                             "count": len(tracks)} if on else None
+                self.mqtt.set_state(cid, g, on, attrs)
+
+    def _load_events(self) -> None:
+        try:
+            lines = self.events_path.read_text(encoding="utf-8").splitlines()[-500:]
+            for ln in lines:
+                self.events.append(json.loads(ln))
+        except (OSError, ValueError):
+            pass
+
+    # ---------- helpers for MCP ----------
+    def frame(self, cid: str):
+        r = self.readers.get(cid)
+        return r.latest()[0] if r else None
+
+    def status(self) -> dict:
+        cams = {}
+        for cid, cam in self.cfg.data["cameras"].items():
+            r = self.readers.get(cid)
+            tr = self.trackers.get(cid)
+            cams[cid] = {"name": cam.get("name", cid), "enabled": cam["enabled"], "classes": cam["classes"],
+                         **(r.status() if r else {"connected": False}),
+                         "tracks": [t.as_dict() for t in tr.tracks] if tr else [],
+                         "active": {g: self.mqtt.state.get((cid, g), False) for g in cam["classes"]}}
+        return {"version": VERSION, "uptime_s": round(time.time() - self.started),
+                "model": self.detector.model_name, "device": self.detector.device,
+                "device_name": self.detector.device_name, "available_devices": self.detector.available,
+                "infer_ms_per_frame": round(self.detector.stats_ms, 1), "frames_inferred": self.detector.stats_n,
+                "mqtt": {"connected": self.mqtt.connected, "error": self.mqtt.error},
+                "events_total": len(self.events), "cameras": cams}

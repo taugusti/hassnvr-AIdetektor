@@ -1,0 +1,119 @@
+"""Simple IoU tracker with a movement requirement.
+
+A detection only becomes an *event* when the same object is seen in `min_hits`
+frames AND has moved. Parked cars and garden figures therefore never trigger,
+but a parked car that drives away does (it moves away from where it was first seen).
+"""
+from __future__ import annotations
+
+import itertools
+import time
+from dataclasses import dataclass, field
+
+from .detector import Det
+
+_ids = itertools.count(1)
+
+
+def iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+def moved(a, b, rel: float) -> bool:
+    """True if box b's centre is more than rel × box size away from a's centre."""
+    ax, ay = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+    bx, by = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    w = max(1.0, (a[2] - a[0] + b[2] - b[0]) / 2)
+    h = max(1.0, (a[3] - a[1] + b[3] - b[1]) / 2)
+    return abs(bx - ax) / w > rel or abs(by - ay) / h > rel
+
+
+@dataclass
+class Track:
+    group: str
+    box: tuple
+    first_box: tuple
+    name: str
+    score: float
+    id: int = field(default_factory=lambda: next(_ids))
+    hits: int = 1
+    misses: int = 0
+    created: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
+    anchor: tuple = ()                 # box at last movement
+    last_move: float = 0.0             # time of last real movement
+    has_moved: bool = False
+    confirmed: bool = False
+    best_score: float = 0.0
+    reported: bool = False             # event already raised for this track
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "group": self.group, "class": self.name, "score": round(self.best_score, 3),
+                "hits": self.hits, "moving": self.has_moved, "confirmed": self.confirmed,
+                "box": [round(v) for v in self.box], "age_s": round(time.time() - self.created, 1)}
+
+
+class Tracker:
+    def __init__(self):
+        self.tracks: list[Track] = []
+
+    def update(self, dets: list[Det], *, min_hits: int, max_misses: int, move_rel: float,
+               require_movement: bool, now: float | None = None) -> list[Track]:
+        """Feed one frame's detections. Returns tracks that just became confirmed+moving."""
+        now = now or time.time()
+        new_events: list[Track] = []
+        unmatched = list(range(len(dets)))
+        for t in sorted(self.tracks, key=lambda t: -t.hits):
+            best, best_iou = None, 0.25
+            for i in unmatched:
+                d = dets[i]
+                if d.group != t.group:
+                    continue
+                v = iou(t.box, d.box)
+                if v > best_iou:
+                    best, best_iou = i, v
+            if best is None:
+                t.misses += 1
+                continue
+            unmatched.remove(best)
+            d = dets[best]
+            t.box, t.name, t.score = d.box, d.name, d.score
+            t.best_score = max(t.best_score, d.score)
+            t.hits += 1
+            t.misses = 0
+            t.last_seen = now
+            if moved(t.anchor or t.first_box, d.box, move_rel):
+                t.has_moved = True
+                t.last_move = now
+                t.anchor = d.box
+        for i in unmatched:
+            d = dets[i]
+            self.tracks.append(Track(d.group, d.box, d.box, d.name, d.score, best_score=d.score,
+                                     anchor=d.box, created=now, last_seen=now))
+        self.tracks = [t for t in self.tracks if t.misses <= max_misses]
+        for t in self.tracks:
+            ok = t.hits >= min_hits and (t.has_moved or not require_movement)
+            if ok and not t.confirmed:
+                t.confirmed = True
+                if not require_movement:
+                    t.last_move = now
+            if t.confirmed and not t.reported:
+                t.reported = True
+                new_events.append(t)
+        return new_events
+
+    def active_groups(self, hold_s: float, require_movement: bool, now: float | None = None) -> dict[str, list[Track]]:
+        """Groups with a confirmed track that moved (or was seen) within hold_s seconds."""
+        now = now or time.time()
+        out: dict[str, list[Track]] = {}
+        for t in self.tracks:
+            if not t.confirmed:
+                continue
+            ref = t.last_move if require_movement else t.last_seen
+            if now - ref <= hold_s:
+                out.setdefault(t.group, []).append(t)
+        return out
