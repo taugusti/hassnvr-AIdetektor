@@ -56,3 +56,15 @@ Målt 21/12-2026 på NUC'en (i5-1240P, grafik i UHD-tilstand pga. ét RAM-modul,
 
 Standard: yolo11s, THROUGHPUT, 3 billeder/s pr. kamera (8 kameraer = 24 billeder/s).
 OpenVINO's automatiske batching er slået fra på GPU – den ventede op til 1 s på at fylde en batch.
+
+## Forbindelse fra Claude-desktopappen
+
+`scripts/mcp-bridge.ps1` er en stdio↔HTTP-bro, der kun kræver Windows PowerShell. Token læses fra miljøvariablen
+`AIDETEKTOR_TOKEN` eller `token.txt` ved siden af scriptet. I `claude_desktop_config.json`:
+
+```json
+"hassnvr-aidetektor": {
+  "command": "powershell.exe",
+  "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\<bruger>\\Documents\\hassnvr-aidetektor\\mcp-bridge.ps1"]
+}
+```
