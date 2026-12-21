@@ -1,7 +1,7 @@
 ﻿# Installerer/opdaterer hassnvr-aidetektor på denne Windows-maskine. Kør som administrator.
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-Root C:\hassnvr-aidetektor] [-Branch main]
 param([string]$Root = "C:\hassnvr-aidetektor", [string]$Branch = "main", [int]$Port = 8765,
-      [string]$AllowFrom = "10.99.98.0/24")
+      [string[]]$AllowFrom = @("10.99.98.0/24", "10.99.99.0/24"))
 $ErrorActionPreference = "Stop"
 $TaskName = "hassnvr-aidetektor"
 New-Item -ItemType Directory -Force $Root | Out-Null

@@ -34,7 +34,7 @@ kun SYSTEM/Administrators), `events.jsonl`, `aidetektor.log`.
 ## MCP
 
 `http://10.99.98.213:8765/mcp` (streamable HTTP), header `Authorization: Bearer <mcp_token fra secrets.json>`.
-Firewall: kun fra 10.99.98.0/24. `GET /health` svarer `ok` uden token.
+Firewall: kun fra 10.99.98.0/24 (IoT) og 10.99.99.0/24 (hovednet). `GET /health` svarer `ok` uden token.
 
 Værktøjer: `status`, `get_config`, `set_camera`, `remove_camera`, `recent_events`, `event_image`, `snapshot`,
 `detect_now`, `set_global`, `logs`, `restart`.
