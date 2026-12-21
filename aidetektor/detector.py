@@ -75,7 +75,8 @@ def postprocess(out: np.ndarray, r: float, left: int, top: int, names: dict[int,
 
 
 class Detector:
-    def __init__(self, model_dir: str | Path, device: str = "GPU", imgsz: int = 640):
+    def __init__(self, model_dir: str | Path, device: str = "GPU", imgsz: int = 640, hint: str = "LATENCY",
+                 nreq: int = 4):
         import openvino as ov
         import yaml
 
@@ -92,15 +93,20 @@ class Detector:
         self.device = device
         self.device_name = core.get_property(device, "FULL_DEVICE_NAME")
         model = core.read_model(xml)
-        self.compiled = core.compile_model(model, device, {"PERFORMANCE_HINT": "THROUGHPUT"})
-        self.nreq = max(2, int(self.compiled.get_property("OPTIMAL_NUMBER_OF_INFER_REQUESTS")))
+        # No automatic batching: on GPU it waits up to 1 s to fill a batch.
+        props = {"PERFORMANCE_HINT": hint}
+        if device.startswith("GPU"):
+            props["ALLOW_AUTO_BATCHING"] = False
+        self.compiled = core.compile_model(model, device, props)
+        self.hint = hint
+        self.nreq = max(1, nreq or int(self.compiled.get_property("OPTIMAL_NUMBER_OF_INFER_REQUESTS")))
         self.queue = ov.AsyncInferQueue(self.compiled, self.nreq)
         self.model_name = xml.stem
         self._lock = threading.Lock()
         self.stats_n = 0
         self.stats_ms = 0.0          # wall time per frame in batches (throughput view)
-        LOG.info("model %s on %s (%s), %d infer requests", self.model_name, device,
-                 self.device_name, self.nreq)
+        LOG.info("model %s on %s (%s), hint %s, %d infer requests", self.model_name, device,
+                 self.device_name, hint, self.nreq)
 
     def detect_many(self, frames: list[np.ndarray], min_score: float) -> list[list[Det]]:
         """Run all frames through the async queue; returns detections per frame."""

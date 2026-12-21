@@ -37,6 +37,8 @@ DEFAULTS = {
     "model": "models/yolo11s_openvino_model",
     "device": "GPU",
     "imgsz": 640,
+    "perf_hint": "LATENCY",       # LATENCY or THROUGHPUT
+    "infer_requests": 4,
     "mcp": {"host": "0.0.0.0", "port": 8765},
     "mqtt": {"host": "10.99.98.216", "port": 1883, "prefix": "hassnvr_aidetektor", "discovery": "homeassistant"},
     "snapshots": {"path": "D:/nvr/aidetektor", "keep_days": 30},

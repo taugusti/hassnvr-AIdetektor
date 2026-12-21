@@ -29,6 +29,8 @@ $py = "C:\Program Files\Python312\python.exe"
 if (-not (Test-Path "$Root\venv\Scripts\python.exe")) { & $py -m venv "$Root\venv" }
 & "$Root\venv\Scripts\python.exe" -m pip install -q --upgrade pip
 & "$Root\venv\Scripts\python.exe" -m pip install -q -r "$Root\requirements.txt"
+# Ingen OpenVINO-telemetri (sender ellers statistik til Google Analytics)
+if (Test-Path "$Root\venv\Scripts\opt_in_out.exe") { & "$Root\venv\Scripts\opt_in_out.exe" --opt_out | Out-Null }
 
 # MCP-token (tilfældig) – resten af secrets.json udfyldes med setup-secrets.ps1
 $secPath = "$Root\secrets.json"
