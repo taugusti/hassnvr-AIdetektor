@@ -35,7 +35,7 @@ class AutoUpdater(threading.Thread):
 
     def settings(self) -> dict:
         au = self.cfg.data.get("auto_update") or {}
-        return {"enabled": bool(au.get("enabled", True)), "time": str(au.get("time", "04:30")),
+        return {"enabled": bool(au.get("enabled", False)), "time": str(au.get("time", "04:30")),
                 "branch": str(au.get("branch", "main"))}
 
     def check(self, force: bool = False) -> dict:

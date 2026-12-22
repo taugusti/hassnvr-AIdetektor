@@ -253,7 +253,7 @@ def build(engine: Engine) -> FastMCP:
 
     @mcp.tool()
     async def auto_update(enabled: bool | None = None, time: str | None = None, check_now: bool = False) -> dict:
-        """Daily automatic update from GitHub (default on, 04:30). Set enabled/time ("HH:MM"), or check_now=True
+        """Daily automatic update from GitHub (default off, 04:30). Set enabled/time ("HH:MM"), or check_now=True
         to compare with GitHub right away and update if a newer commit exists. Returns the current settings."""
         with cfg.lock:
             au = dict(cfg.data.get("auto_update") or {})

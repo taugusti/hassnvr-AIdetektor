@@ -73,7 +73,7 @@ OpenVINO's automatiske batching er slået fra på GPU – den ventede op til 1 s
 
 * MCP-værktøjet `update` henter den nyeste `install.ps1` og kører den som en separat Windows-opgave
   (`hassnvr-aidetektor-job-update`, SYSTEM). Log: `jobs\update.log`, se `job_status("update")`.
-* **Auto-opdatering:** hver dag kl. 04:30 sammenlignes `installed_commit.txt` med nyeste commit på `main`;
+* **Auto-opdatering (slået fra som standard):** hvis slået til, hver dag kl. 04:30 sammenlignes `installed_commit.txt` med nyeste commit på `main`;
   er der en ny, opdateres der. Slås fra/til eller flyttes med MCP-værktøjet `auto_update`.
 * `run_script(name)` kører et af detektorens egne scripts i `scripts\` (fx `export-megadetector`) på samme måde.
 

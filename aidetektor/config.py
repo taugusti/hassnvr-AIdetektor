@@ -53,7 +53,7 @@ DEFAULTS = {
     "perf_hint": "THROUGHPUT",    # THROUGHPUT (GPU, no auto-batching) or LATENCY
     "infer_requests": 4,
     "mcp": {"host": "0.0.0.0", "port": 8765},
-    "auto_update": {"enabled": True, "time": "04:30", "branch": "main"},
+    "auto_update": {"enabled": False, "time": "04:30", "branch": "main"},
     "mqtt": {"host": "10.99.98.216", "port": 1883, "prefix": "hassnvr_aidetektor", "discovery": "homeassistant"},
     "snapshots": {"path": "D:/nvr/aidetektor", "keep_days": 30},
     "defaults": {"username": "admin"},
