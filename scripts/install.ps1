@@ -25,9 +25,15 @@ if ($task) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinu
              Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like "*-m aidetektor*" } |
                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
 
-foreach ($d in "aidetektor", "models", "scripts") {
+foreach ($d in "aidetektor", "scripts") {
   if (Test-Path "$Root\$d") { Remove-Item "$Root\$d" -Recurse -Force }
   Copy-Item "$src\$d" "$Root\$d" -Recurse
+}
+# models: replace only the models that ship with the repo; keep exported ones (MegaDetector)
+New-Item -ItemType Directory -Force "$Root\models" | Out-Null
+foreach ($md in Get-ChildItem "$src\models" -Directory) {
+  if (Test-Path "$Root\models\$($md.Name)") { Remove-Item "$Root\models\$($md.Name)" -Recurse -Force }
+  Copy-Item $md.FullName "$Root\models\$($md.Name)" -Recurse
 }
 try {
   $sha = (Invoke-RestMethod "https://api.github.com/repos/taugusti/hassnvr-AIdetektor/commits/$Branch" -Headers @{ "User-Agent" = "hassnvr-aidetektor" }).sha
@@ -62,9 +68,11 @@ New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPo
 
 # Planlagt opgave: kører som SYSTEM ved opstart, genstartes ved fejl
 $action = New-ScheduledTaskAction -Execute "$Root\venv\Scripts\python.exe" -Argument "-m aidetektor --root `"$Root`"" -WorkingDirectory $Root
-$trigger = New-ScheduledTaskTrigger -AtStartup
+$trigger = @((New-ScheduledTaskTrigger -AtStartup),
+             # vagthund: forsøger at starte hvert 5. minut; ignoreres hvis den allerede kører
+             (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)))
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName

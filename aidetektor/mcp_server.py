@@ -316,14 +316,10 @@ def build(engine: Engine) -> FastMCP:
         return {"task_state": state, "log": text}
 
     @mcp.tool()
-    async def restart() -> str:
-        """Restart the detector process (the Windows scheduled task starts it again within a minute)."""
-        def later():
-            import time
-            time.sleep(1)
-            os._exit(3)
-        threading.Thread(target=later, daemon=True).start()
-        return "genstarter"
+    async def restart() -> dict:
+        """Restart the detector (stops and starts its Windows task through a separate job; back in ~10 s)."""
+        return await asyncio.to_thread(_run_job, cfg.root, "restart", cfg.root / "scripts" / "restart-detector.ps1",
+                                       ["-Root", str(cfg.root)])
 
     return mcp
 
