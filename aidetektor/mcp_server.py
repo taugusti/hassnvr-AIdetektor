@@ -221,15 +221,21 @@ def build(engine: Engine) -> FastMCP:
 
     @mcp.tool()
     async def set_global(model: str = "", device: str = "", imgsz: int = 0, wildlife_model: str | None = None,
-                         wildlife_imgsz: int | None = None) -> dict:
+                         wildlife_imgsz: int | None = None, wildlife_device: str | None = None,
+                         wildlife_cpu_threads: int | None = None) -> dict:
         """Change model folder (e.g. models/yolo11n_openvino_model), device (GPU/CPU/AUTO), input size, or the
-        wildlife model (MegaDetector folder, "" = off) and its input size (0 = as exported).
+        wildlife model (MegaDetector folder, "" = off), its input size (0 = as exported), its device (CPU/GPU)
+        and CPU threads.
         Takes effect after restart (use the restart tool)."""
         with cfg.lock:
             if wildlife_model is not None:
                 cfg.data["wildlife_model"] = wildlife_model
             if wildlife_imgsz is not None:
                 cfg.data["wildlife_imgsz"] = wildlife_imgsz
+            if wildlife_device:
+                cfg.data["wildlife_device"] = wildlife_device
+            if wildlife_cpu_threads is not None:
+                cfg.data["wildlife_cpu_threads"] = wildlife_cpu_threads
             if model:
                 cfg.data["model"] = model
             if device:

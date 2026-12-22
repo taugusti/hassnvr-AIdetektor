@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
