@@ -5,6 +5,12 @@ param([string]$Root = "C:\hassnvr-aidetektor", [string]$Branch = "main", [int]$P
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $TaskName = "hassnvr-aidetektor"
+function Invoke-Native([string]$Exe, [string[]]$Arguments) {
+  $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }
+  $rc = $LASTEXITCODE; $ErrorActionPreference = $old
+  if ($rc -ne 0) { throw "$Exe $($Arguments -join ' ') fejlede (exit $rc)" }
+}
 New-Item -ItemType Directory -Force $Root | Out-Null
 
 Write-Host "Henter kode ($Branch)..."
@@ -16,7 +22,7 @@ $src = (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName
 
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($task) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue; Start-Sleep 2
-             Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like "*aidetektor*" } |
+             Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like "*-m aidetektor*" } |
                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
 
 foreach ($d in "aidetektor", "models", "scripts") {
@@ -32,11 +38,11 @@ Copy-Item "$src\requirements.txt", "$src\config.example.yaml", "$src\README.md" 
 if (-not (Test-Path "$Root\config.yaml")) { Copy-Item "$Root\config.example.yaml" "$Root\config.yaml" }
 
 $py = "C:\Program Files\Python312\python.exe"
-if (-not (Test-Path "$Root\venv\Scripts\python.exe")) { & $py -m venv "$Root\venv" }
-& "$Root\venv\Scripts\python.exe" -m pip install -q --upgrade pip
-& "$Root\venv\Scripts\python.exe" -m pip install -q -r "$Root\requirements.txt"
+if (-not (Test-Path "$Root\venv\Scripts\python.exe")) { Invoke-Native $py @("-m", "venv", "$Root\venv") }
+Invoke-Native "$Root\venv\Scripts\python.exe" @("-m", "pip", "install", "-q", "--disable-pip-version-check", "--upgrade", "pip")
+Invoke-Native "$Root\venv\Scripts\python.exe" @("-m", "pip", "install", "-q", "--disable-pip-version-check", "-r", "$Root\requirements.txt")
 # Ingen OpenVINO-telemetri (sender ellers statistik til Google Analytics)
-if (Test-Path "$Root\venv\Scripts\opt_in_out.exe") { & "$Root\venv\Scripts\opt_in_out.exe" --opt_out | Out-Null }
+if (Test-Path "$Root\venv\Scripts\opt_in_out.exe") { try { Invoke-Native "$Root\venv\Scripts\opt_in_out.exe" @("--opt_out") | Out-Null } catch {} }
 
 # MCP-token (tilfældig) – resten af secrets.json udfyldes med setup-secrets.ps1
 $secPath = "$Root\secrets.json"
@@ -47,7 +53,7 @@ if (-not $sec["mcp_token"]) {
   $sec["mcp_token"] = ([Convert]::ToBase64String($b) -replace '[+/=]', '')
   $sec | ConvertTo-Json -Depth 5 | Set-Content $secPath -Encoding UTF8
 }
-icacls $secPath /inheritance:r /grant:r "SYSTEM:F" "Administrators:F" | Out-Null
+Invoke-Native "icacls" @($secPath, "/inheritance:r", "/grant:r", "SYSTEM:F", "Administrators:F") | Out-Null
 
 # Firewall: MCP-port kun fra LAN
 $rule = "hassnvr-aidetektor MCP"

@@ -54,12 +54,22 @@ def _run_job(root, name: str, script, args: list[str]) -> dict:
     jobs.mkdir(parents=True, exist_ok=True)
     log = jobs / f"{name}.log"
     runner = jobs / f"run-{name}.ps1"
-    quoted = " ".join("'" + a.replace("'", "''") + "'" for a in args)
+    def tok(a: str) -> str:
+        if re.fullmatch(r"-[A-Za-z][A-Za-z0-9]*", a):      # parameter name: must not be quoted
+            return a
+        return "'" + a.replace("'", "''") + "'"
+    argline = " ".join(tok(a) for a in args)
+    lg = str(log).replace("'", "''")
     runner.write_text(
         "$ProgressPreference = 'SilentlyContinue'\r\n"
-        f"\"=== start $(Get-Date -Format s) ===\" | Out-File -FilePath '{log}' -Encoding utf8\r\n"
-        f"& '{script}' {quoted} *>> '{log}'\r\n"
-        f"\"=== slut $(Get-Date -Format s) (exit $LASTEXITCODE) ===\" | Out-File -FilePath '{log}' -Append -Encoding utf8\r\n",
+        f"$log = '{lg}'\r\n"
+        "\"=== start $(Get-Date -Format s) ===\" | Out-File -FilePath $log -Encoding utf8\r\n"
+        "$code = 0\r\n"
+        "try {\r\n"
+        f"  & '{script}' {argline} *>&1 | ForEach-Object {{ \"$_\" }} | Out-File -FilePath $log -Append -Encoding utf8\r\n"
+        "  $code = $LASTEXITCODE\r\n"
+        "} catch { \"FEJL: $($_ | Out-String)\" | Out-File -FilePath $log -Append -Encoding utf8; $code = 1 }\r\n"
+        "\"=== slut $(Get-Date -Format s) (exit $code) ===\" | Out-File -FilePath $log -Append -Encoding utf8\r\n",
         encoding="utf-8-sig")
     task = f"hassnvr-aidetektor-job-{name}"
     cmd = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{runner}"'
