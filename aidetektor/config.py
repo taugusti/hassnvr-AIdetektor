@@ -35,6 +35,7 @@ CAMERA_DEFAULTS = {
     # e.g. {"animal": {"min_score": 0.3, "move_rel": 0.2, "hold_seconds": 60}}
     "groups": {},
     "wildlife": False,             # also run the wildlife model (MegaDetector) and use its animal detections
+    "wildlife_fps": 1,             # how often the (heavier) wildlife model runs on this camera
 }
 
 GROUP_KEYS = ("min_score", "min_hits", "move_rel", "hold_seconds", "min_area")

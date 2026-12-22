@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -71,6 +71,7 @@ class Engine:
         self.next_due: dict[str, float] = {}
         self.last_dets: dict[str, list[Det]] = {}
         self.last_frame_used: dict[str, float] = {}
+        self.wild_due: dict[str, float] = {}
         self.events: collections.deque = collections.deque(maxlen=500)
         self.events_path = cfg.root / "events.jsonl"
         self._load_events()
@@ -142,7 +143,12 @@ class Engine:
                         for c, _ in batch for g in self.cfg.camera(c)["classes"])
         results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.2))
         if self.wildlife:
-            wl = [(i, f) for i, (c, f) in enumerate(batch) if self.cfg.camera(c).get("wildlife")]
+            wl = []
+            for i, (c, f) in enumerate(batch):
+                cam = self.cfg.camera(c)
+                if cam.get("wildlife") and now >= self.wild_due.get(c, 0):
+                    self.wild_due[c] = now + 1.0 / max(0.1, float(cam.get("wildlife_fps", 1)))
+                    wl.append((i, f))
             if wl:
                 extra = self.wildlife.detect_many([f for _, f in wl], min(min_score, 0.2))
                 for (i, _), dets in zip(wl, extra):

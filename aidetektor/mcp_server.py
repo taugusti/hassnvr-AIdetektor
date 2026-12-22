@@ -28,7 +28,7 @@ class BufferHandler(logging.Handler):
 
 EDITABLE = {"enabled": bool, "name": str, "classes": list, "fps": float, "min_score": float, "min_hits": int,
             "move_rel": float, "require_movement": bool, "hold_seconds": float, "min_area": float,
-            "exclude_zones": list, "groups": dict, "wildlife": bool, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
+            "exclude_zones": list, "groups": dict, "wildlife": bool, "wildlife_fps": float, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
 GROUPS = {"person", "vehicle", "animal", "small_animal"}
 
 
@@ -121,7 +121,7 @@ def build(engine: Engine) -> FastMCP:
         """Create or change a camera. Keys: enabled, name, type (milesight/hikvision/reolink), host, url, username,
         rtsp_port, classes (list of person/vehicle/animal/small_animal), fps, min_score, min_hits, move_rel,
         require_movement, hold_seconds, min_area, exclude_zones (list of polygons, each a list of [x,y] in 0..1;
-        an object whose bottom-centre is inside is ignored), wildlife (true = also run MegaDetector for animals), groups (per-group overrides of min_score, min_hits,
+        an object whose bottom-centre is inside is ignored), wildlife (true = also run MegaDetector for animals), wildlife_fps (default 1), groups (per-group overrides of min_score, min_hits,
         move_rel, hold_seconds, min_area, e.g. {"animal": {"min_score": 0.3, "hold_seconds": 60}}).
         Saved to config.yaml and applied at once."""
         bad = [k for k in settings if k not in EDITABLE]
