@@ -44,10 +44,30 @@ def letterbox(img: np.ndarray, size: int) -> tuple[np.ndarray, float, int, int]:
     return out, r, left, top
 
 
+NAME_GROUPS = {"person": "person", "animal": "animal", "vehicle": "vehicle"}   # MegaDetector
+
+
+def group_map(names: dict[int, str]) -> dict[int, str]:
+    if len(names) >= 80:                       # COCO
+        return dict(GROUPS)
+    return {i: NAME_GROUPS.get(n.lower(), "other") for i, n in names.items()}
+
+
 def postprocess(out: np.ndarray, r: float, left: int, top: int, names: dict[int, str],
-                min_score: float, iou: float = 0.45) -> list[Det]:
-    """out: (84, N) = cx, cy, w, h, 80 class scores (Ultralytics YOLOv8/11 layout)."""
-    pred = out.T                                   # (N, 84)
+                min_score: float, iou: float = 0.45, groups: dict[int, str] | None = None) -> list[Det]:
+    """out: (4+nc, N) = cx, cy, w, h, class scores (Ultralytics YOLOv8/9/11 layout),
+    or (N, 6) = x1, y1, x2, y2, score, class (end-to-end models such as YOLOv10)."""
+    groups = groups if groups is not None else GROUPS
+    if out.ndim == 2 and out.shape[1] == 6 and out.shape[0] != 6:
+        dets = []
+        for x1, y1, x2, y2, sc, c in out:
+            if sc < min_score:
+                continue
+            c = int(c)
+            dets.append(Det(c, names.get(c, str(c)), groups.get(c, "other"), float(sc),
+                            (float((x1 - left) / r), float((y1 - top) / r), float((x2 - left) / r), float((y2 - top) / r))))
+        return dets
+    pred = out.T                                   # (N, 4+nc)
     scores = pred[:, 4:]
     cls = scores.argmax(1)
     conf = scores[np.arange(len(cls)), cls]
@@ -69,7 +89,7 @@ def postprocess(out: np.ndarray, r: float, left: int, top: int, names: dict[int,
             i = idx[k]
             x, y, bw_, bh_ = boxes[i]
             name = names.get(int(c), str(int(c)))
-            dets.append(Det(int(c), name, GROUPS.get(int(c), "other"), float(conf[i]),
+            dets.append(Det(int(c), name, groups.get(int(c), "other"), float(conf[i]),
                             (float(x), float(y), float(x + bw_), float(y + bh_))))
     return dets
 
@@ -84,6 +104,8 @@ class Detector:
         xml = next(model_dir.glob("*.xml"))
         meta = yaml.safe_load((model_dir / "metadata.yaml").read_text(encoding="utf-8"))
         self.names = {int(k): v for k, v in meta["names"].items()}
+        self.groups = group_map(self.names)
+        imgsz = int((meta.get("imgsz") or [imgsz])[0]) if imgsz == 0 else imgsz
         self.imgsz = imgsz
         core = ov.Core()
         self.available = core.available_devices
@@ -120,7 +142,7 @@ class Detector:
             def done(req, i):
                 r, left, top = metas[i]
                 out = req.get_output_tensor(0).data[0]
-                results[i] = postprocess(out, r, left, top, self.names, min_score)
+                results[i] = postprocess(out, r, left, top, self.names, min_score, groups=self.groups)
 
             self.queue.set_callback(done)
             for i, f in enumerate(frames):

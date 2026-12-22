@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import threading
 from collections import deque
 
@@ -27,7 +28,7 @@ class BufferHandler(logging.Handler):
 
 EDITABLE = {"enabled": bool, "name": str, "classes": list, "fps": float, "min_score": float, "min_hits": int,
             "move_rel": float, "require_movement": bool, "hold_seconds": float, "min_area": float,
-            "exclude_zones": list, "groups": dict, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
+            "exclude_zones": list, "groups": dict, "wildlife": bool, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
 GROUPS = {"person", "vehicle", "animal", "small_animal"}
 
 
@@ -36,6 +37,51 @@ def _jpeg(img, width: int) -> Image:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return Image(data=buf.tobytes(), format="jpeg")
+
+
+def _download(url: str, dst) -> None:
+    import urllib.request
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(url, timeout=60) as r:
+        data = r.read()
+    dst.write_bytes(data)
+
+
+def _run_job(root, name: str, script, args: list[str]) -> dict:
+    """Run a PowerShell script as a one-off SYSTEM scheduled task (so it survives this process being stopped)."""
+    import subprocess
+    jobs = root / "jobs"
+    jobs.mkdir(parents=True, exist_ok=True)
+    log = jobs / f"{name}.log"
+    runner = jobs / f"run-{name}.ps1"
+    quoted = " ".join("'" + a.replace("'", "''") + "'" for a in args)
+    runner.write_text(
+        "$ProgressPreference = 'SilentlyContinue'\r\n"
+        f"\"=== start $(Get-Date -Format s) ===\" | Out-File -FilePath '{log}' -Encoding utf8\r\n"
+        f"& '{script}' {quoted} *>> '{log}'\r\n"
+        f"\"=== slut $(Get-Date -Format s) (exit $LASTEXITCODE) ===\" | Out-File -FilePath '{log}' -Append -Encoding utf8\r\n",
+        encoding="utf-8-sig")
+    task = f"hassnvr-aidetektor-job-{name}"
+    cmd = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{runner}"'
+    c = subprocess.run(["schtasks", "/Create", "/TN", task, "/TR", cmd, "/SC", "ONCE", "/ST", "00:00",
+                        "/RU", "SYSTEM", "/RL", "HIGHEST", "/F"], capture_output=True, text=True)
+    if c.returncode != 0:
+        return {"ok": False, "error": (c.stderr or c.stdout).strip()}
+    r = subprocess.run(["schtasks", "/Run", "/TN", task], capture_output=True, text=True)
+    if r.returncode != 0:
+        return {"ok": False, "error": (r.stderr or r.stdout).strip()}
+    return {"ok": True, "job": name, "log": str(log), "note": "kører i baggrunden – se job_status"}
+
+
+def _task_state(task: str) -> str:
+    import subprocess
+    r = subprocess.run(["schtasks", "/Query", "/TN", task, "/FO", "LIST"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return "ukendt"
+    for line in r.stdout.splitlines():
+        if line.strip().lower().startswith("status"):
+            return line.split(":", 1)[1].strip()
+    return "ukendt"
 
 
 def build(engine: Engine) -> FastMCP:
@@ -65,7 +111,7 @@ def build(engine: Engine) -> FastMCP:
         """Create or change a camera. Keys: enabled, name, type (milesight/hikvision/reolink), host, url, username,
         rtsp_port, classes (list of person/vehicle/animal/small_animal), fps, min_score, min_hits, move_rel,
         require_movement, hold_seconds, min_area, exclude_zones (list of polygons, each a list of [x,y] in 0..1;
-        an object whose bottom-centre is inside is ignored), groups (per-group overrides of min_score, min_hits,
+        an object whose bottom-centre is inside is ignored), wildlife (true = also run MegaDetector for animals), groups (per-group overrides of min_score, min_hits,
         move_rel, hold_seconds, min_area, e.g. {"animal": {"min_score": 0.3, "hold_seconds": 60}}).
         Saved to config.yaml and applied at once."""
         bad = [k for k in settings if k not in EDITABLE]
@@ -140,11 +186,40 @@ def build(engine: Engine) -> FastMCP:
         return [{"frame_size": [frame.shape[1], frame.shape[0]], "detections": listing},
                 _jpeg(draw(frame, dets, cfg.camera(camera_id)["exclude_zones"]), width)]
 
+    @mcp.tool(structured_output=False)
+    async def detect_image(image_base64: str, model: str = "main", min_score: float = 0.1,
+                           resize_width: int = 0, width: int = 960) -> list:
+        """Run a model on an uploaded JPEG/PNG (base64) instead of a camera frame – for testing on saved pictures.
+        model: "main" (YOLO) or "wildlife" (MegaDetector, if loaded). resize_width: scale the picture to this width
+        first (e.g. 1280 to match a camera's substream); 0 = as is."""
+        import base64
+        import numpy as np
+        buf = np.frombuffer(base64.b64decode(image_base64), np.uint8)
+        img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if img is None:
+            return ["kunne ikke læse billedet"]
+        if resize_width and img.shape[1] != resize_width:
+            img = cv2.resize(img, (resize_width, int(img.shape[0] * resize_width / img.shape[1])),
+                             interpolation=cv2.INTER_AREA)
+        det = engine.wildlife if model == "wildlife" else engine.detector
+        if det is None:
+            return ["wildlife-modellen er ikke indlæst (set_global wildlife_model + restart)"]
+        dets = await asyncio.to_thread(det.detect, img, min_score)
+        dets.sort(key=lambda d: -d.score)
+        return [{"model": det.model_name, "imgsz": det.imgsz, "frame_size": [img.shape[1], img.shape[0]],
+                 "detections": [d.as_dict() for d in dets[:30]]}, _jpeg(draw(img, dets), width)]
+
     @mcp.tool()
-    async def set_global(model: str = "", device: str = "", imgsz: int = 0) -> dict:
-        """Change model folder (e.g. models/yolo11n_openvino_model), device (GPU/CPU/AUTO) or input size.
+    async def set_global(model: str = "", device: str = "", imgsz: int = 0, wildlife_model: str | None = None,
+                         wildlife_imgsz: int | None = None) -> dict:
+        """Change model folder (e.g. models/yolo11n_openvino_model), device (GPU/CPU/AUTO), input size, or the
+        wildlife model (MegaDetector folder, "" = off) and its input size (0 = as exported).
         Takes effect after restart (use the restart tool)."""
         with cfg.lock:
+            if wildlife_model is not None:
+                cfg.data["wildlife_model"] = wildlife_model
+            if wildlife_imgsz is not None:
+                cfg.data["wildlife_imgsz"] = wildlife_imgsz
             if model:
                 cfg.data["model"] = model
             if device:
@@ -159,6 +234,76 @@ def build(engine: Engine) -> FastMCP:
         """Newest log lines from the detector."""
         out = [ln for ln in LOG_BUFFER if contains.lower() in ln.lower()] if contains else list(LOG_BUFFER)
         return "\n".join(out[-max(1, min(lines, 1000)):])
+
+    async def _start_update(branch: str = "main") -> dict:
+        url = f"https://raw.githubusercontent.com/taugusti/hassnvr-AIdetektor/{branch}/scripts/install.ps1"
+        dst = cfg.root / "jobs" / "install.ps1"
+        try:
+            await asyncio.to_thread(_download, url, dst)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"kunne ikke hente install.ps1: {exc}"}
+        return await asyncio.to_thread(_run_job, cfg.root, "update", dst, ["-Root", str(cfg.root), "-Branch", branch])
+
+    def start_update_sync(branch: str = "main") -> dict:
+        return asyncio.run(_start_update(branch))
+
+    from .updater import AutoUpdater
+    updater = AutoUpdater(cfg, start_update_sync)
+    updater.start()
+
+    @mcp.tool()
+    async def auto_update(enabled: bool | None = None, time: str | None = None, check_now: bool = False) -> dict:
+        """Daily automatic update from GitHub (default on, 04:30). Set enabled/time ("HH:MM"), or check_now=True
+        to compare with GitHub right away and update if a newer commit exists. Returns the current settings."""
+        with cfg.lock:
+            au = dict(cfg.data.get("auto_update") or {})
+            if enabled is not None:
+                au["enabled"] = enabled
+            if time is not None:
+                if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
+                    return {"ok": False, "error": "time skal være HH:MM"}
+                au["time"] = time
+            if enabled is not None or time is not None:
+                cfg.data["auto_update"] = au
+                cfg.save()
+        res = await asyncio.to_thread(updater.check) if check_now else None
+        return {"settings": updater.status(), "check": res}
+
+    @mcp.tool()
+    async def update(branch: str = "main") -> dict:
+        """Update the detector to the newest code on GitHub (taugusti/hassnvr-AIdetektor, given branch).
+        Downloads the newest install.ps1 and runs it as a separate Windows task, so this process may be
+        stopped and restarted by it. config.yaml and secrets.json are kept. Check with job_status("update")."""
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,60}", branch):
+            return {"ok": False, "error": "ugyldigt branch-navn"}
+        return await _start_update(branch)
+
+    @mcp.tool()
+    async def run_script(name: str, args: list[str] | None = None) -> dict:
+        """Run one of the detector's own maintenance scripts (scripts/<name>.ps1 in the install folder,
+        e.g. export-megadetector) as a separate Windows task. Only scripts that ship with the detector can run.
+        Check with job_status(name)."""
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", name) or name in ("setup-secrets", "mcp-bridge"):
+            return {"ok": False, "error": "ukendt eller ikke tilladt script"}
+        path = cfg.root / "scripts" / f"{name}.ps1"
+        if not path.exists():
+            return {"ok": False, "error": f"{path.name} findes ikke"}
+        safe = [a for a in (args or []) if re.fullmatch(r"[-A-Za-z0-9_.:=/\\ ]{1,200}", a)]
+        if len(safe) != len(args or []):
+            return {"ok": False, "error": "ugyldige argumenter"}
+        return await asyncio.to_thread(_run_job, cfg.root, name, path, ["-Root", str(cfg.root), *safe])
+
+    @mcp.tool()
+    async def job_status(name: str = "update", lines: int = 60) -> dict:
+        """Status and newest log lines of a job started with update or run_script."""
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", name):
+            return {"ok": False, "error": "ugyldigt navn"}
+        log = cfg.root / "jobs" / f"{name}.log"
+        state = await asyncio.to_thread(_task_state, f"hassnvr-aidetektor-job-{name}")
+        text = ""
+        if log.exists():
+            text = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, min(lines, 500)):])
+        return {"task_state": state, "log": text}
 
     @mcp.tool()
     async def restart() -> str:

@@ -68,3 +68,17 @@ OpenVINO's automatiske batching er slået fra på GPU – den ventede op til 1 s
   "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\<bruger>\\Documents\\hassnvr-aidetektor\\mcp-bridge.ps1"]
 }
 ```
+
+## Opdatering uden remote desktop
+
+* MCP-værktøjet `update` henter den nyeste `install.ps1` og kører den som en separat Windows-opgave
+  (`hassnvr-aidetektor-job-update`, SYSTEM). Log: `jobs\update.log`, se `job_status("update")`.
+* **Auto-opdatering:** hver dag kl. 04:30 sammenlignes `installed_commit.txt` med nyeste commit på `main`;
+  er der en ny, opdateres der. Slås fra/til eller flyttes med MCP-værktøjet `auto_update`.
+* `run_script(name)` kører et af detektorens egne scripts i `scripts\` (fx `export-megadetector`) på samme måde.
+
+## MegaDetector (dyr)
+
+`run_script("export-megadetector")` henter MegaDetector v6 fra zenodo og eksporterer til OpenVINO i `models\`.
+Slå til med `set_global(wildlife_model="models/mdv6_yolov9c_640_openvino_model")` + `restart`, og
+`set_camera(<kamera>, {"wildlife": true})` på de kameraer, hvor dyr er vigtige. `detect_image` tester et billede.

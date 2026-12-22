@@ -3,6 +3,7 @@
 param([string]$Root = "C:\hassnvr-aidetektor", [string]$Branch = "main", [int]$Port = 8765,
       [string[]]$AllowFrom = @("10.99.98.0/24", "10.99.99.0/24"))
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $TaskName = "hassnvr-aidetektor"
 New-Item -ItemType Directory -Force $Root | Out-Null
 
@@ -22,6 +23,11 @@ foreach ($d in "aidetektor", "models", "scripts") {
   if (Test-Path "$Root\$d") { Remove-Item "$Root\$d" -Recurse -Force }
   Copy-Item "$src\$d" "$Root\$d" -Recurse
 }
+try {
+  $sha = (Invoke-RestMethod "https://api.github.com/repos/taugusti/hassnvr-AIdetektor/commits/$Branch" -Headers @{ "User-Agent" = "hassnvr-aidetektor" }).sha
+  Set-Content "$Root\installed_commit.txt" $sha -Encoding ascii
+  Write-Host "Version: $sha"
+} catch { Write-Host "Kunne ikke læse commit-id: $($_.Exception.Message)" }
 Copy-Item "$src\requirements.txt", "$src\config.example.yaml", "$src\README.md" $Root -Force
 if (-not (Test-Path "$Root\config.yaml")) { Copy-Item "$Root\config.example.yaml" "$Root\config.yaml" }
 

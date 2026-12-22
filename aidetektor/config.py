@@ -34,6 +34,7 @@ CAMERA_DEFAULTS = {
     # per-group overrides of min_score / min_hits / move_rel / hold_seconds / min_area,
     # e.g. {"animal": {"min_score": 0.3, "move_rel": 0.2, "hold_seconds": 60}}
     "groups": {},
+    "wildlife": False,             # also run the wildlife model (MegaDetector) and use its animal detections
 }
 
 GROUP_KEYS = ("min_score", "min_hits", "move_rel", "hold_seconds", "min_area")
@@ -47,9 +48,12 @@ DEFAULTS = {
     "model": "models/yolo11s_openvino_model",
     "device": "GPU",
     "imgsz": 640,
+    "wildlife_model": "",          # e.g. models/mdv6_yolov9c_openvino_model ("" = off)
+    "wildlife_imgsz": 0,           # 0 = the size the model was exported with
     "perf_hint": "THROUGHPUT",    # THROUGHPUT (GPU, no auto-batching) or LATENCY
     "infer_requests": 4,
     "mcp": {"host": "0.0.0.0", "port": 8765},
+    "auto_update": {"enabled": True, "time": "04:30", "branch": "main"},
     "mqtt": {"host": "10.99.98.216", "port": 1883, "prefix": "hassnvr_aidetektor", "discovery": "homeassistant"},
     "snapshots": {"path": "D:/nvr/aidetektor", "keep_days": 30},
     "defaults": {"username": "admin"},

@@ -41,3 +41,23 @@ def test_per_group_hold_and_hits():
         tr.update([det(x, "animal")], min_hits=lambda g: 2 if g == "animal" else 5, max_misses=3,
                   move_rel=lambda g: 0.1, require_movement=True, now=1000 + i)
     assert tr.active_groups(lambda g: 60 if g == "animal" else 1, True, now=1040).get("animal")
+
+
+def test_postprocess_end2end_and_groups():
+    import numpy as np
+    from aidetektor.detector import group_map, postprocess
+    names = {0: "animal", 1: "person", 2: "vehicle"}
+    g = group_map(names)
+    out = np.array([[10, 10, 50, 50, 0.8, 0], [0, 0, 1, 1, 0.01, 1]], np.float32)
+    d = postprocess(out, 1.0, 0, 0, names, 0.3, groups=g)
+    assert len(d) == 1 and d[0].group == "animal"
+    assert group_map({i: str(i) for i in range(80)})[16] == "animal"
+
+
+def test_merge_animals():
+    from aidetektor.detector import Det
+    from aidetektor.engine import merge_animals
+    main = [Det(16, "dog", "animal", 0.33, (0, 0, 10, 10)), Det(0, "person", "person", 0.5, (50, 50, 60, 70))]
+    wild = [Det(0, "animal", "animal", 0.9, (0, 0, 10, 11)), Det(0, "animal", "animal", 0.7, (100, 100, 120, 120))]
+    out = merge_animals(main, wild)
+    assert len(out) == 3 and max(d.score for d in out if d.group == "animal") == 0.9

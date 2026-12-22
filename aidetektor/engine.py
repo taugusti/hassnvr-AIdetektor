@@ -19,11 +19,37 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
     return cv2.pointPolygonTest(np.array(poly, np.float32), (float(x), float(y)), False) >= 0
+
+
+def merge_animals(main: list[Det], wild: list[Det]) -> list[Det]:
+    """Main model's detections + the wildlife model's animals. Where both found the same animal,
+    keep the higher score. A main-model 'person' that is really a wildlife-model animal is kept too
+    (the person rules then decide); the event label is decided by each group's own track."""
+    out = list(main)
+    for w in wild:
+        if w.group != "animal":
+            continue
+        same = [m for m in out if m.group == "animal" and _iou(m.box, w.box) > 0.5]
+        if same:
+            best = max(same, key=lambda m: m.score)
+            if w.score > best.score:
+                out[out.index(best)] = Det(w.cls, "animal (MD)", "animal", w.score, w.box)
+        else:
+            out.append(Det(w.cls, "animal (MD)", "animal", w.score, w.box))
+    return out
+
+
+def _iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
 
 
 class Engine:
@@ -32,6 +58,14 @@ class Engine:
         self.started = time.time()
         self.detector = Detector(cfg.resolve(cfg.data["model"]), cfg.data["device"], int(cfg.data["imgsz"]),
                                  cfg.data.get("perf_hint", "THROUGHPUT"), int(cfg.data.get("infer_requests", 4)))
+        self.wildlife = None
+        if cfg.data.get("wildlife_model"):
+            try:
+                self.wildlife = Detector(cfg.resolve(cfg.data["wildlife_model"]), cfg.data["device"],
+                                         int(cfg.data.get("wildlife_imgsz", 0)),
+                                         cfg.data.get("perf_hint", "THROUGHPUT"), int(cfg.data.get("infer_requests", 4)))
+            except Exception:  # noqa: BLE001
+                LOG.exception("wildlife model could not be loaded – running without it")
         self.readers: dict[str, CameraReader] = {}
         self.trackers: dict[str, Tracker] = {}
         self.next_due: dict[str, float] = {}
@@ -107,6 +141,12 @@ class Engine:
         min_score = min(float(gval(self.cfg.camera(c), g, "min_score"))
                         for c, _ in batch for g in self.cfg.camera(c)["classes"])
         results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.2))
+        if self.wildlife:
+            wl = [(i, f) for i, (c, f) in enumerate(batch) if self.cfg.camera(c).get("wildlife")]
+            if wl:
+                extra = self.wildlife.detect_many([f for _, f in wl], min(min_score, 0.2))
+                for (i, _), dets in zip(wl, extra):
+                    results[i] = merge_animals(results[i], dets)
         self.loops += 1
         for (cid, frame), dets in zip(batch, results):
             self._process(cid, frame, dets, now)
@@ -202,6 +242,7 @@ class Engine:
                          "active": {g: self.mqtt.state.get((cid, g), False) for g in cam["classes"]}}
         return {"version": VERSION, "uptime_s": round(time.time() - self.started),
                 "model": self.detector.model_name, "device": self.detector.device,
+                "wildlife_model": self.wildlife.model_name if self.wildlife else None,
                 "device_name": self.detector.device_name, "available_devices": self.detector.available,
                 "infer_ms_per_frame": round(self.detector.stats_ms, 1), "frames_inferred": self.detector.stats_n,
                 "mqtt": {"connected": self.mqtt.connected, "error": self.mqtt.error},
