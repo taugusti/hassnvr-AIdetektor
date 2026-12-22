@@ -51,6 +51,8 @@ DEFAULTS = {
     "imgsz": 640,
     "wildlife_model": "",          # e.g. models/mdv6_yolov9c_openvino_model ("" = off)
     "wildlife_imgsz": 0,           # 0 = the size the model was exported with
+    "wildlife_device": "CPU",      # CPU keeps the GPU free for the main model
+    "wildlife_cpu_threads": 4,
     "perf_hint": "THROUGHPUT",    # THROUGHPUT (GPU, no auto-batching) or LATENCY
     "infer_requests": 4,
     "mcp": {"host": "0.0.0.0", "port": 8765},

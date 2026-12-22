@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -61,9 +61,12 @@ class Engine:
         self.wildlife = None
         if cfg.data.get("wildlife_model"):
             try:
-                self.wildlife = Detector(cfg.resolve(cfg.data["wildlife_model"]), cfg.data["device"],
+                wdev = cfg.data.get("wildlife_device", "CPU")
+                self.wildlife = Detector(cfg.resolve(cfg.data["wildlife_model"]), wdev,
                                          int(cfg.data.get("wildlife_imgsz", 0)),
-                                         cfg.data.get("perf_hint", "THROUGHPUT"), int(cfg.data.get("infer_requests", 4)))
+                                         "THROUGHPUT" if wdev.startswith("GPU") else "LATENCY",
+                                         int(cfg.data.get("infer_requests", 4)) if wdev.startswith("GPU") else 2,
+                                         int(cfg.data.get("wildlife_cpu_threads", 4)))
             except Exception:  # noqa: BLE001
                 LOG.exception("wildlife model could not be loaded – running without it")
         self.readers: dict[str, CameraReader] = {}
@@ -79,6 +82,9 @@ class Engine:
         self.mqtt = Mqtt(cfg.data["mqtt"], sec.get("mqtt_user", ""), sec.get("mqtt_password", ""))
         self.lock = threading.RLock()
         self.loops = 0
+        self.rate: dict[str, float] = {}
+        self._rate_t0 = time.time()
+        self._rate_n = {"main": 0, "wild": 0}
         self._stop = threading.Event()
 
     # ---------- lifecycle ----------
@@ -142,6 +148,7 @@ class Engine:
         min_score = min(float(gval(self.cfg.camera(c), g, "min_score"))
                         for c, _ in batch for g in self.cfg.camera(c)["classes"])
         results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.2))
+        self._count("main", len(batch))
         if self.wildlife:
             wl = []
             for i, (c, f) in enumerate(batch):
@@ -151,12 +158,21 @@ class Engine:
                     wl.append((i, f))
             if wl:
                 extra = self.wildlife.detect_many([f for _, f in wl], min(min_score, 0.2))
+                self._count("wild", len(wl))
                 for (i, _), dets in zip(wl, extra):
                     results[i] = merge_animals(results[i], dets)
         self.loops += 1
         for (cid, frame), dets in zip(batch, results):
             self._process(cid, frame, dets, now)
         self._update_states(now)
+
+    def _count(self, key: str, n: int) -> None:
+        self._rate_n[key] += n
+        dt = time.time() - self._rate_t0
+        if dt >= 10:
+            self.rate = {k: v / dt for k, v in self._rate_n.items()}
+            self._rate_n = {k: 0 for k in self._rate_n}
+            self._rate_t0 = time.time()
 
     def filter(self, cid: str, frame: np.ndarray, dets: list[Det]) -> list[Det]:
         cam = self.cfg.camera(cid)
@@ -249,6 +265,9 @@ class Engine:
         return {"version": VERSION, "uptime_s": round(time.time() - self.started),
                 "model": self.detector.model_name, "device": self.detector.device,
                 "wildlife_model": self.wildlife.model_name if self.wildlife else None,
+                "wildlife_device": self.wildlife.device if self.wildlife else None,
+                "wildlife_ms_per_frame": round(self.wildlife.stats_ms, 1) if self.wildlife else None,
+                "main_fps": round(self.rate.get("main", 0), 1), "wildlife_fps": round(self.rate.get("wild", 0), 1),
                 "device_name": self.detector.device_name, "available_devices": self.detector.available,
                 "infer_ms_per_frame": round(self.detector.stats_ms, 1), "frames_inferred": self.detector.stats_n,
                 "mqtt": {"connected": self.mqtt.connected, "error": self.mqtt.error},

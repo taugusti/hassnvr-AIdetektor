@@ -96,7 +96,7 @@ def postprocess(out: np.ndarray, r: float, left: int, top: int, names: dict[int,
 
 class Detector:
     def __init__(self, model_dir: str | Path, device: str = "GPU", imgsz: int = 640, hint: str = "LATENCY",
-                 nreq: int = 4):
+                 nreq: int = 4, cpu_threads: int = 0):
         import openvino as ov
         import yaml
 
@@ -119,6 +119,8 @@ class Detector:
         props = {"PERFORMANCE_HINT": hint}
         if device.startswith("GPU"):
             props["ALLOW_AUTO_BATCHING"] = False
+        if device == "CPU" and cpu_threads:
+            props["INFERENCE_NUM_THREADS"] = int(cpu_threads)
         self.compiled = core.compile_model(model, device, props)
         self.hint = hint
         self.nreq = max(1, nreq or int(self.compiled.get_property("OPTIMAL_NUMBER_OF_INFER_REQUESTS")))
