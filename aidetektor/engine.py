@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -75,6 +75,7 @@ class Engine:
         self.last_dets: dict[str, list[Det]] = {}
         self.last_frame_used: dict[str, float] = {}
         self.wild_due: dict[str, float] = {}
+        self.wild_dets: dict[str, tuple[float, list]] = {}
         self.events: collections.deque = collections.deque(maxlen=500)
         self.events_path = cfg.root / "events.jsonl"
         self._load_events()
@@ -92,6 +93,8 @@ class Engine:
         self.mqtt.start()
         self.apply_cameras()
         threading.Thread(target=self._loop, daemon=True, name="engine").start()
+        if self.wildlife:
+            threading.Thread(target=self._wild_loop, daemon=True, name="wildlife").start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -150,21 +153,43 @@ class Engine:
         results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.2))
         self._count("main", len(batch))
         if self.wildlife:
-            wl = []
-            for i, (c, f) in enumerate(batch):
-                cam = self.cfg.camera(c)
-                if cam.get("wildlife") and now >= self.wild_due.get(c, 0):
-                    self.wild_due[c] = now + 1.0 / max(0.1, float(cam.get("wildlife_fps", 1)))
-                    wl.append((i, f))
-            if wl:
-                extra = self.wildlife.detect_many([f for _, f in wl], min(min_score, 0.2))
-                self._count("wild", len(wl))
-                for (i, _), dets in zip(wl, extra):
-                    results[i] = merge_animals(results[i], dets)
+            for i, (c, _) in enumerate(batch):
+                wd = self.wild_dets.get(c)
+                if wd and now - wd[0] <= 1.5 / max(0.1, float(self.cfg.camera(c).get("wildlife_fps", 1))):
+                    results[i] = merge_animals(results[i], wd[1])
         self.loops += 1
         for (cid, frame), dets in zip(batch, results):
             self._process(cid, frame, dets, now)
         self._update_states(now)
+
+    def _wild_loop(self) -> None:
+        """Runs the (slower) wildlife model in its own thread so it never holds up the main model."""
+        while not self._stop.is_set():
+            try:
+                now = time.time()
+                batch = []
+                with self.lock:
+                    for cid, r in self.readers.items():
+                        cam = self.cfg.camera(cid)
+                        if not cam.get("wildlife") or now < self.wild_due.get(cid, 0):
+                            continue
+                        frame, ft = r.latest()
+                        if frame is None or now - ft > 5:
+                            continue
+                        self.wild_due[cid] = now + 1.0 / max(0.1, float(cam.get("wildlife_fps", 1)))
+                        batch.append((cid, frame))
+                if not batch:
+                    time.sleep(0.1)
+                    continue
+                ms = min(float(gval(self.cfg.camera(c), "animal", "min_score")) for c, _ in batch)
+                res = self.wildlife.detect_many([f for _, f in batch], min(ms, 0.2))
+                self._count("wild", len(batch))
+                t = time.time()
+                for (cid, _), dets in zip(batch, res):
+                    self.wild_dets[cid] = (t, [d for d in dets if d.group == "animal"])
+            except Exception:  # noqa: BLE001
+                LOG.exception("wildlife loop failed")
+                time.sleep(2)
 
     def _count(self, key: str, n: int) -> None:
         self._rate_n[key] += n
