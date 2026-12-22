@@ -31,7 +31,17 @@ CAMERA_DEFAULTS = {
     "hold_seconds": 15,            # event stays on this long after last movement
     "min_area": 0.0015,            # min box area as fraction of the frame
     "exclude_zones": [],           # polygons in 0..1 coordinates; box bottom-centre inside = ignored
+    # per-group overrides of min_score / min_hits / move_rel / hold_seconds / min_area,
+    # e.g. {"animal": {"min_score": 0.3, "move_rel": 0.2, "hold_seconds": 60}}
+    "groups": {},
 }
+
+GROUP_KEYS = ("min_score", "min_hits", "move_rel", "hold_seconds", "min_area")
+
+
+def gval(cam: dict, group: str, key: str):
+    """Camera setting for one group: the group override if set, else the camera value."""
+    return (cam.get("groups") or {}).get(group, {}).get(key, cam[key])
 
 DEFAULTS = {
     "model": "models/yolo11s_openvino_model",

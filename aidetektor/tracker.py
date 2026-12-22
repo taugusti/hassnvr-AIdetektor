@@ -61,10 +61,13 @@ class Tracker:
     def __init__(self):
         self.tracks: list[Track] = []
 
-    def update(self, dets: list[Det], *, min_hits: int, max_misses: int, move_rel: float,
+    def update(self, dets: list[Det], *, min_hits, max_misses: int, move_rel,
                require_movement: bool, now: float | None = None) -> list[Track]:
-        """Feed one frame's detections. Returns tracks that just became confirmed+moving."""
+        """Feed one frame's detections. Returns tracks that just became confirmed+moving.
+        min_hits / move_rel may be numbers or functions of the group."""
         now = now or time.time()
+        hits_of = min_hits if callable(min_hits) else (lambda g: min_hits)
+        move_of = move_rel if callable(move_rel) else (lambda g: move_rel)
         new_events: list[Track] = []
         unmatched = list(range(len(dets)))
         for t in sorted(self.tracks, key=lambda t: -t.hits):
@@ -86,7 +89,7 @@ class Tracker:
             t.hits += 1
             t.misses = 0
             t.last_seen = now
-            if moved(t.anchor or t.first_box, d.box, move_rel):
+            if moved(t.anchor or t.first_box, d.box, move_of(t.group)):
                 t.has_moved = True
                 t.last_move = now
                 t.anchor = d.box
@@ -96,7 +99,7 @@ class Tracker:
                                      anchor=d.box, created=now, last_seen=now))
         self.tracks = [t for t in self.tracks if t.misses <= max_misses]
         for t in self.tracks:
-            ok = t.hits >= min_hits and (t.has_moved or not require_movement)
+            ok = t.hits >= hits_of(t.group) and (t.has_moved or not require_movement)
             if ok and not t.confirmed:
                 t.confirmed = True
                 if not require_movement:
@@ -106,14 +109,15 @@ class Tracker:
                 new_events.append(t)
         return new_events
 
-    def active_groups(self, hold_s: float, require_movement: bool, now: float | None = None) -> dict[str, list[Track]]:
-        """Groups with a confirmed track that moved (or was seen) within hold_s seconds."""
+    def active_groups(self, hold_s, require_movement: bool, now: float | None = None) -> dict[str, list[Track]]:
+        """Groups with a confirmed track that moved (or was seen) within hold_s seconds (number or f(group))."""
         now = now or time.time()
+        hold_of = hold_s if callable(hold_s) else (lambda g: hold_s)
         out: dict[str, list[Track]] = {}
         for t in self.tracks:
             if not t.confirmed:
                 continue
             ref = t.last_move if require_movement else t.last_seen
-            if now - ref <= hold_s:
+            if now - ref <= hold_of(t.group):
                 out.setdefault(t.group, []).append(t)
         return out

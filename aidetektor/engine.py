@@ -13,13 +13,13 @@ import cv2
 import numpy as np
 
 from .camera import CameraReader
-from .config import Config
+from .config import Config, gval
 from .detector import Det, Detector, draw
 from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.1.2"
+VERSION = "0.2.0"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -104,8 +104,9 @@ class Engine:
             time.sleep(0.03)
             self._update_states(now)
             return
-        min_score = min(float(self.cfg.camera(c)["min_score"]) for c, _ in batch)
-        results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.25))
+        min_score = min(float(gval(self.cfg.camera(c), g, "min_score"))
+                        for c, _ in batch for g in self.cfg.camera(c)["classes"])
+        results = self.detector.detect_many([f for _, f in batch], min(min_score, 0.2))
         self.loops += 1
         for (cid, frame), dets in zip(batch, results):
             self._process(cid, frame, dets, now)
@@ -116,10 +117,10 @@ class Engine:
         h, w = frame.shape[:2]
         out = []
         for d in dets:
-            if d.group not in cam["classes"] or d.score < float(cam["min_score"]):
+            if d.group not in cam["classes"] or d.score < float(gval(cam, d.group, "min_score")):
                 continue
             x1, y1, x2, y2 = d.box
-            if (x2 - x1) * (y2 - y1) / (w * h) < float(cam["min_area"]):
+            if (x2 - x1) * (y2 - y1) / (w * h) < float(gval(cam, d.group, "min_area")):
                 continue
             fx, fy = (x1 + x2) / 2 / w, y2 / h
             if any(point_in_poly(fx, fy, z) for z in cam["exclude_zones"]):
@@ -133,9 +134,9 @@ class Engine:
         self.last_dets[cid] = dets
         tr = self.trackers.setdefault(cid, Tracker())
         fps = max(0.2, float(cam["fps"]))
-        new = tr.update(dets, min_hits=int(cam["min_hits"]), max_misses=max(2, int(fps * 3)),
-                        move_rel=float(cam["move_rel"]), require_movement=bool(cam["require_movement"]),
-                        now=now)
+        new = tr.update(dets, min_hits=lambda g: int(gval(cam, g, "min_hits")), max_misses=max(2, int(fps * 3)),
+                        move_rel=lambda g: float(gval(cam, g, "move_rel")),
+                        require_movement=bool(cam["require_movement"]), now=now)
         for t in new:
             self._event(cid, frame, dets, t, now)
 
@@ -166,7 +167,8 @@ class Engine:
         for cid, cam in self.cfg.data["cameras"].items():
             if not cam["enabled"] or cid not in self.trackers:
                 continue
-            active = self.trackers[cid].active_groups(float(cam["hold_seconds"]), bool(cam["require_movement"]), now)
+            active = self.trackers[cid].active_groups(lambda g: float(gval(cam, g, "hold_seconds")),
+                                                      bool(cam["require_movement"]), now)
             for g in cam["classes"]:
                 tracks = active.get(g, [])
                 on = bool(tracks)
