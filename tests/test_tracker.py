@@ -61,3 +61,27 @@ def test_merge_animals():
     wild = [Det(0, "animal", "animal", 0.9, (0, 0, 10, 11)), Det(0, "animal", "animal", 0.7, (100, 100, 120, 120))]
     out = merge_animals(main, wild)
     assert len(out) == 3 and max(d.score for d in out if d.group == "animal") == 0.9
+
+
+def test_swinging_object_never_triggers_with_min_travel():
+    from aidetektor.tracker import Tracker
+    from aidetektor.detector import Det
+    tr = Tracker()
+    ev = []
+    for i in range(60):  # feeder swinging +-8 px around x=400 in a 640x480 frame
+        x = 400 + (8 if i % 2 else -8)
+        ev += tr.update([Det(0, "animal (MD)", "animal", 0.8, (x, 100, x + 30, 140))], min_hits=3, max_misses=3,
+                        move_rel=0.2, require_movement=True, min_travel=0.05, frame_wh=(640, 480), now=1000 + i)
+    assert ev == []
+
+
+def test_hopping_hare_at_1fps_triggers():
+    from aidetektor.tracker import Tracker
+    from aidetektor.detector import Det
+    tr = Tracker()
+    ev = []
+    for i in range(6):  # 25x20 box jumping 30 px per sample: no IoU overlap between samples
+        x = 100 + 30 * i
+        ev += tr.update([Det(0, "animal (MD)", "animal", 0.6, (x, 300, x + 25, 320))], min_hits=3, max_misses=3,
+                        move_rel=0.2, require_movement=True, min_travel=0.05, frame_wh=(640, 480), now=1000 + i)
+    assert len(ev) == 1

@@ -32,6 +32,15 @@ def moved(a, b, rel: float) -> bool:
     return abs(bx - ax) / w > rel or abs(by - ay) / h > rel
 
 
+def travel(a, b, wh) -> float:
+    """How far box b has travelled from box a, as fraction of the frame (largest of centre and
+    bottom-centre shift, x relative to width, y relative to height)."""
+    W, H = wh
+    acx, acy, abx = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2, a[3]
+    bcx, bcy, bbx = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[3]
+    return max(abs(bcx - acx) / W, abs(bcy - acy) / H, abs(bbx - abx) / H)
+
+
 @dataclass
 class Track:
     group: str
@@ -47,13 +56,14 @@ class Track:
     anchor: tuple = ()                 # box at last movement
     last_move: float = 0.0             # time of last real movement
     has_moved: bool = False
+    travelled: float = 0.0             # max travel from first box, fraction of frame
     confirmed: bool = False
     best_score: float = 0.0
     reported: bool = False             # event already raised for this track
 
     def as_dict(self) -> dict:
         return {"id": self.id, "group": self.group, "class": self.name, "score": round(self.best_score, 3),
-                "hits": self.hits, "moving": self.has_moved, "confirmed": self.confirmed,
+                "hits": self.hits, "moving": self.has_moved, "travel": round(self.travelled, 3), "confirmed": self.confirmed,
                 "box": [round(v) for v in self.box], "age_s": round(time.time() - self.created, 1)}
 
 
@@ -62,12 +72,16 @@ class Tracker:
         self.tracks: list[Track] = []
 
     def update(self, dets: list[Det], *, min_hits, max_misses: int, move_rel,
-               require_movement: bool, now: float | None = None) -> list[Track]:
+               require_movement: bool, now: float | None = None, min_travel=0.0,
+               frame_wh: tuple | None = None) -> list[Track]:
         """Feed one frame's detections. Returns tracks that just became confirmed+moving.
-        min_hits / move_rel may be numbers or functions of the group."""
+        min_hits / move_rel / min_travel may be numbers or functions of the group.
+        min_travel (fraction of frame, needs frame_wh) requires the object to have actually
+        crossed part of the picture, so swinging or flickering things in one spot never trigger."""
         now = now or time.time()
         hits_of = min_hits if callable(min_hits) else (lambda g: min_hits)
         move_of = move_rel if callable(move_rel) else (lambda g: move_rel)
+        trav_of = min_travel if callable(min_travel) else (lambda g: min_travel)
         new_events: list[Track] = []
         unmatched = list(range(len(dets)))
         for t in sorted(self.tracks, key=lambda t: -t.hits):
@@ -79,6 +93,24 @@ class Tracker:
                 v = iou(t.box, d.box)
                 if v > best_iou:
                     best, best_iou = i, v
+            if best is None and frame_wh:
+                # fallback for fast or sparsely sampled objects (e.g. a hopping hare at 1 fps):
+                # nearest same-group detection within reach of the old box
+                bw, bh = t.box[2] - t.box[0], t.box[3] - t.box[1]
+                reach = min(1.5 * max(bw, bh), 0.15 * frame_wh[0])
+                tcx, tcy = (t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2
+                best_d = reach
+                for i in unmatched:
+                    d = dets[i]
+                    if d.group != t.group:
+                        continue
+                    dw, dh = d.box[2] - d.box[0], d.box[3] - d.box[1]
+                    if not (0.4 < (dw * dh) / max(1.0, bw * bh) < 2.5):
+                        continue
+                    dist = ((d.box[0] + d.box[2]) / 2 - tcx) ** 2 + ((d.box[1] + d.box[3]) / 2 - tcy) ** 2
+                    dist = dist ** 0.5
+                    if dist < best_d:
+                        best, best_d = i, dist
             if best is None:
                 t.misses += 1
                 continue
@@ -89,6 +121,8 @@ class Tracker:
             t.hits += 1
             t.misses = 0
             t.last_seen = now
+            if frame_wh:
+                t.travelled = max(t.travelled, travel(t.first_box, d.box, frame_wh))
             if moved(t.anchor or t.first_box, d.box, move_of(t.group)):
                 t.has_moved = True
                 t.last_move = now
@@ -99,7 +133,8 @@ class Tracker:
                                      anchor=d.box, created=now, last_seen=now))
         self.tracks = [t for t in self.tracks if t.misses <= max_misses]
         for t in self.tracks:
-            ok = t.hits >= hits_of(t.group) and (t.has_moved or not require_movement)
+            far = not frame_wh or t.travelled >= float(trav_of(t.group))
+            ok = t.hits >= hits_of(t.group) and ((t.has_moved and far) or not require_movement)
             if ok and not t.confirmed:
                 t.confirmed = True
                 if not require_movement:

@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.3.6"
+VERSION = "0.4.0"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -207,7 +207,8 @@ class Engine:
             if d.group not in cam["classes"] or d.score < float(gval(cam, d.group, "min_score")):
                 continue
             x1, y1, x2, y2 = d.box
-            if (x2 - x1) * (y2 - y1) / (w * h) < float(gval(cam, d.group, "min_area")):
+            area = (x2 - x1) * (y2 - y1) / (w * h)
+            if area < float(gval(cam, d.group, "min_area")) or area > float(gval(cam, d.group, "max_area")):
                 continue
             fx, fy = (x1 + x2) / 2 / w, y2 / h
             if any(point_in_poly(fx, fy, z) for z in cam["exclude_zones"]):
@@ -223,7 +224,9 @@ class Engine:
         fps = max(0.2, float(cam["fps"]))
         new = tr.update(dets, min_hits=lambda g: int(gval(cam, g, "min_hits")), max_misses=max(2, int(fps * 3)),
                         move_rel=lambda g: float(gval(cam, g, "move_rel")),
-                        require_movement=bool(cam["require_movement"]), now=now)
+                        require_movement=bool(cam["require_movement"]), now=now,
+                        min_travel=lambda g: float(gval(cam, g, "min_travel")),
+                        frame_wh=(frame.shape[1], frame.shape[0]))
         for t in new:
             self._event(cid, frame, dets, t, now)
 
