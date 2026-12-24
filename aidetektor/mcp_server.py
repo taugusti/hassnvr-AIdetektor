@@ -167,7 +167,13 @@ def build(engine: Engine) -> FastMCP:
 
     @mcp.tool(structured_output=False)
     async def event_image(event_id: str, width: int = 960) -> Image | str:
-        """The saved, annotated image for an event."""
+        """The saved, annotated image for an event. Replay images: event_id = "replay:<tag>/<file>.jpg"."""
+        if event_id.startswith("replay:"):
+            base = os.path.realpath(os.path.join(cfg.data.get("snapshots", {}).get("path", ""), "replay"))
+            p = os.path.realpath(os.path.join(base, event_id[7:]))
+            if not p.startswith(base + os.sep) or not p.lower().endswith(".jpg") or not os.path.exists(p):
+                return "intet replay-billede med det navn"
+            return _jpeg(cv2.imread(p), width)
         ev = next((e for e in engine.events if e["id"] == event_id), None)
         if not ev or not ev.get("image") or not os.path.exists(ev["image"]):
             return "intet billede for den hændelse"

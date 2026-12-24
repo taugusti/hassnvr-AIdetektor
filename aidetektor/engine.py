@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -42,6 +42,31 @@ def merge_animals(main: list[Det], wild: list[Det]) -> list[Det]:
         else:
             out.append(Det(w.cls, "animal (MD)", "animal", w.score, w.box))
     return out
+
+
+def filter_dets(cam: dict, w: int, h: int, dets: list[Det]) -> list[Det]:
+    """Camera rules: classes, min_score, min/max area and exclude zones (box bottom-centre)."""
+    out = []
+    for d in dets:
+        if d.group not in cam["classes"] or d.score < float(gval(cam, d.group, "min_score")):
+            continue
+        x1, y1, x2, y2 = d.box
+        area = (x2 - x1) * (y2 - y1) / (w * h)
+        if area < float(gval(cam, d.group, "min_area")) or area > float(gval(cam, d.group, "max_area")):
+            continue
+        fx, fy = (x1 + x2) / 2 / w, y2 / h
+        if any(point_in_poly(fx, fy, z) for z in cam["exclude_zones"]):
+            continue
+        out.append(d)
+    return out
+
+
+def track_update(tr: Tracker, cam: dict, dets: list[Det], w: int, h: int, now: float):
+    fps = max(0.2, float(cam["fps"]))
+    return tr.update(dets, min_hits=lambda g: int(gval(cam, g, "min_hits")), max_misses=max(2, int(fps * 3)),
+                     move_rel=lambda g: float(gval(cam, g, "move_rel")),
+                     require_movement=bool(cam["require_movement"]), now=now,
+                     min_travel=lambda g: float(gval(cam, g, "min_travel")), frame_wh=(w, h))
 
 
 def _iou(a, b) -> float:
@@ -200,33 +225,14 @@ class Engine:
             self._rate_t0 = time.time()
 
     def filter(self, cid: str, frame: np.ndarray, dets: list[Det]) -> list[Det]:
-        cam = self.cfg.camera(cid)
-        h, w = frame.shape[:2]
-        out = []
-        for d in dets:
-            if d.group not in cam["classes"] or d.score < float(gval(cam, d.group, "min_score")):
-                continue
-            x1, y1, x2, y2 = d.box
-            area = (x2 - x1) * (y2 - y1) / (w * h)
-            if area < float(gval(cam, d.group, "min_area")) or area > float(gval(cam, d.group, "max_area")):
-                continue
-            fx, fy = (x1 + x2) / 2 / w, y2 / h
-            if any(point_in_poly(fx, fy, z) for z in cam["exclude_zones"]):
-                continue
-            out.append(d)
-        return out
+        return filter_dets(self.cfg.camera(cid), frame.shape[1], frame.shape[0], dets)
 
     def _process(self, cid: str, frame: np.ndarray, raw: list[Det], now: float) -> None:
         cam = self.cfg.camera(cid)
         dets = self.filter(cid, frame, raw)
         self.last_dets[cid] = dets
         tr = self.trackers.setdefault(cid, Tracker())
-        fps = max(0.2, float(cam["fps"]))
-        new = tr.update(dets, min_hits=lambda g: int(gval(cam, g, "min_hits")), max_misses=max(2, int(fps * 3)),
-                        move_rel=lambda g: float(gval(cam, g, "move_rel")),
-                        require_movement=bool(cam["require_movement"]), now=now,
-                        min_travel=lambda g: float(gval(cam, g, "min_travel")),
-                        frame_wh=(frame.shape[1], frame.shape[0]))
+        new = track_update(tr, cam, dets, frame.shape[1], frame.shape[0], now)
         for t in new:
             self._event(cid, frame, dets, t, now)
 
