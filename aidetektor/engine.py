@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -46,8 +46,11 @@ def merge_animals(main: list[Det], wild: list[Det]) -> list[Det]:
 
 def filter_dets(cam: dict, w: int, h: int, dets: list[Det]) -> list[Det]:
     """Camera rules: classes, min_score, min/max area and exclude zones (box bottom-centre)."""
+    persons = [d.box for d in dets if d.group == "person" and d.score >= float(gval(cam, "person", "min_score"))]
     out = []
     for d in dets:
+        if d.group in ("animal", "small_animal") and any(_inside(d.box, p) > 0.5 for p in persons):
+            continue          # an "animal" that is really (part of) a person, e.g. someone bending over
         if d.group not in cam["classes"] or d.score < float(gval(cam, d.group, "min_score")):
             continue
         x1, y1, x2, y2 = d.box
@@ -66,7 +69,16 @@ def track_update(tr: Tracker, cam: dict, dets: list[Det], w: int, h: int, now: f
     return tr.update(dets, min_hits=lambda g: int(gval(cam, g, "min_hits")), max_misses=max(2, int(fps * 3)),
                      move_rel=lambda g: float(gval(cam, g, "move_rel")),
                      require_movement=bool(cam["require_movement"]), now=now,
-                     min_travel=lambda g: float(gval(cam, g, "min_travel")), frame_wh=(w, h))
+                     min_travel=lambda g: float(gval(cam, g, "min_travel")), frame_wh=(w, h),
+                     leave_iou=lambda g: float(gval(cam, g, "leave_iou")))
+
+
+def _inside(a, b) -> float:
+    """Fraction of box a that lies inside box b."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = (a[2] - a[0]) * (a[3] - a[1])
+    return ix * iy / area if area > 0 else 0.0
 
 
 def _iou(a, b) -> float:

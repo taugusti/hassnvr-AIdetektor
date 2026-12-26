@@ -31,6 +31,7 @@ CAMERA_DEFAULTS = {
     "hold_seconds": 15,            # event stays on this long after last movement
     "min_area": 0.0015,            # min box area as fraction of the frame
     "max_area": 1.0,               # max box area as fraction of the frame (e.g. drops/webs close to the lens)
+    "leave_iou": 1.01,             # object must overlap its start/parked spot less than this (1.01 = off)
     "min_travel": 0.05,            # object must cross this fraction of the frame before an event (0 = off)
     "exclude_zones": [],           # polygons in 0..1 coordinates; box bottom-centre inside = ignored
     # per-group overrides of min_score / min_hits / move_rel / hold_seconds / min_area / max_area / min_travel,
@@ -40,7 +41,7 @@ CAMERA_DEFAULTS = {
     "wildlife_fps": 1,             # how often the (heavier) wildlife model runs on this camera
 }
 
-GROUP_KEYS = ("min_score", "min_hits", "move_rel", "hold_seconds", "min_area", "max_area", "min_travel")
+GROUP_KEYS = ("min_score", "min_hits", "move_rel", "hold_seconds", "min_area", "max_area", "min_travel", "leave_iou")
 
 
 def gval(cam: dict, group: str, key: str):

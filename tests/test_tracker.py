@@ -85,3 +85,46 @@ def test_hopping_hare_at_1fps_triggers():
         ev += tr.update([Det(0, "animal (MD)", "animal", 0.6, (x, 300, x + 25, 320))], min_hits=3, max_misses=3,
                         move_rel=0.2, require_movement=True, min_travel=0.05, frame_wh=(640, 480), now=1000 + i)
     assert len(ev) == 1
+
+
+def _car(x1, w=300, y1=100, h=150):
+    return Det(2, "car", "vehicle", 0.9, (x1, y1, x1 + w, y1 + h))
+
+
+def test_parked_car_lost_and_jittering_never_triggers():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=5, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(704, 576), leave_iou=0.3)
+    for i in range(400):          # parked 80 s at 5 fps
+        ev += tr.update([_car(200)], now=t, **kw); t += 0.2
+    for i in range(10):           # lost (people in front)
+        ev += tr.update([], now=t, **kw); t += 0.2
+    for i in range(100):          # found again, box jumping in width (occlusion, dusk)
+        w = 300 if i % 2 else 200
+        x = 200 if i % 3 else 260
+        ev += tr.update([_car(x, w)], now=t, **kw); t += 0.2
+    assert ev == []
+
+
+def test_parked_car_driving_away_triggers_once():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=5, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(704, 576), leave_iou=0.3)
+    for i in range(400):
+        ev += tr.update([_car(200)], now=t, **kw); t += 0.2
+    for i in range(30):
+        ev += tr.update([_car(200 + 12 * i)], now=t, **kw); t += 0.2
+    assert len(ev) == 1
+
+
+def test_animal_inside_person_is_dropped():
+    from aidetektor.engine import filter_dets
+    cam = {"classes": ["person", "animal"], "min_score": 0.45, "min_area": 0.0, "max_area": 1.0,
+           "exclude_zones": [], "groups": {}}
+    dets = [Det(0, "person", "person", 0.8, (100, 100, 200, 300)),
+            Det(16, "dog", "animal", 0.9, (110, 150, 190, 260))]
+    assert [d.group for d in filter_dets(cam, 640, 480, dets)] == ["person"]

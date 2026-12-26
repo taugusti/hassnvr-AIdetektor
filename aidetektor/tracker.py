@@ -57,6 +57,8 @@ class Track:
     last_move: float = 0.0             # time of last real movement
     has_moved: bool = False
     travelled: float = 0.0             # max travel from first box, fraction of frame
+    ref_box: tuple = ()                # where the object started (or the parked spot it was found on)
+    left_spot: bool = False            # has left its starting/parked spot (IoU below leave_iou)
     confirmed: bool = False
     best_score: float = 0.0
     reported: bool = False             # event already raised for this track
@@ -67,13 +69,18 @@ class Track:
                 "box": [round(v) for v in self.box], "age_s": round(time.time() - self.created, 1)}
 
 
+STATIC_AFTER_S = 60      # a track that has stood still this long marks a "parked" spot
+STATIC_KEEP_S = 1800     # parked spots are remembered this long after last seen
+
+
 class Tracker:
     def __init__(self):
         self.tracks: list[Track] = []
+        self.static: list[list] = []   # [group, box, last_seen] – spots where something stood still
 
     def update(self, dets: list[Det], *, min_hits, max_misses: int, move_rel,
                require_movement: bool, now: float | None = None, min_travel=0.0,
-               frame_wh: tuple | None = None) -> list[Track]:
+               frame_wh: tuple | None = None, leave_iou=1.01) -> list[Track]:
         """Feed one frame's detections. Returns tracks that just became confirmed+moving.
         min_hits / move_rel / min_travel may be numbers or functions of the group.
         min_travel (fraction of frame, needs frame_wh) requires the object to have actually
@@ -82,6 +89,7 @@ class Tracker:
         hits_of = min_hits if callable(min_hits) else (lambda g: min_hits)
         move_of = move_rel if callable(move_rel) else (lambda g: move_rel)
         trav_of = min_travel if callable(min_travel) else (lambda g: min_travel)
+        leave_of = leave_iou if callable(leave_iou) else (lambda g: leave_iou)
         new_events: list[Track] = []
         unmatched = list(range(len(dets)))
         for t in sorted(self.tracks, key=lambda t: -t.hits):
@@ -122,18 +130,33 @@ class Tracker:
             t.misses = 0
             t.last_seen = now
             if frame_wh:
-                t.travelled = max(t.travelled, travel(t.first_box, d.box, frame_wh))
+                t.travelled = max(t.travelled, travel(t.ref_box or t.first_box, d.box, frame_wh))
+            if iou(t.ref_box or t.first_box, d.box) < float(leave_of(t.group)):
+                t.left_spot = True
             if moved(t.anchor or t.first_box, d.box, move_of(t.group)):
                 t.has_moved = True
                 t.last_move = now
                 t.anchor = d.box
         for i in unmatched:
             d = dets[i]
+            # a new track on a spot where something of the same kind stood still (a parked car whose
+            # track was lost behind a person, in the dark, ...) is measured from that spot
+            spot = max((s for s in self.static if s[0] == d.group), key=lambda s: iou(s[1], d.box), default=None)
+            ref = spot[1] if spot and iou(spot[1], d.box) >= 0.3 else d.box
             self.tracks.append(Track(d.group, d.box, d.box, d.name, d.score, best_score=d.score,
-                                     anchor=d.box, created=now, last_seen=now))
+                                     anchor=ref, ref_box=ref, created=now, last_seen=now))
+        for t in self.tracks:
+            if t.misses == 0 and now - t.created >= STATIC_AFTER_S and t.travelled < 0.02:
+                for s in self.static:
+                    if s[0] == t.group and iou(s[1], t.box) >= 0.5:
+                        s[1], s[2] = t.box, now
+                        break
+                else:
+                    self.static.append([t.group, t.box, now])
+        self.static = [s for s in self.static if now - s[2] <= STATIC_KEEP_S]
         self.tracks = [t for t in self.tracks if t.misses <= max_misses]
         for t in self.tracks:
-            far = not frame_wh or t.travelled >= float(trav_of(t.group))
+            far = (not frame_wh or t.travelled >= float(trav_of(t.group))) and t.left_spot
             ok = t.hits >= hits_of(t.group) and ((t.has_moved and far) or not require_movement)
             if ok and not t.confirmed:
                 t.confirmed = True
