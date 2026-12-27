@@ -155,3 +155,31 @@ def test_car_box_merging_with_neighbour_is_not_movement():
         box = (565, 95, 640, 210) if i % 4 else (565, 95, 640, 470)
         ev += tr.update([Det(2, "car", "vehicle", 0.6, box)], now=t, **kw); t += 0.2
     assert ev == []
+
+
+def test_car_track_does_not_walk_through_merged_box_to_neighbour():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=15, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(640, 480), leave_iou=0.3)
+    top, merged, low = (564, 31, 640, 100), (564, 31, 640, 210), (567, 80, 640, 210)
+    seq = [top] * 5 + [merged] * 3 + [low] * 5
+    for i in range(400):
+        ev += tr.update([Det(2, "car", "vehicle", 0.6, seq[i % len(seq)])], now=t, **kw); t += 0.2
+    assert ev == []
+
+
+def test_arriving_car_growing_triggers_once():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=5, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(640, 480), leave_iou=0.3)
+    for i in range(60):        # drives down the driveway towards the camera, growing
+        s = 1 + 0.04 * i
+        x1, y1 = 300 - 20 * s, 10 + 4 * i
+        ev += tr.update([Det(2, "car", "vehicle", 0.8, (x1, y1, x1 + 60 * s, y1 + 40 * s))], now=t, **kw); t += 0.2
+    for i in range(300):       # parks
+        ev += tr.update([Det(2, "car", "vehicle", 0.8, (x1, y1, x1 + 60 * s, y1 + 40 * s))], now=t, **kw); t += 0.2
+    assert len(ev) == 1

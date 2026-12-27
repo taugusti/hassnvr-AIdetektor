@@ -32,6 +32,10 @@ def moved(a, b, rel: float) -> bool:
     return abs(bx - ax) / w > rel or abs(by - ay) / h > rel
 
 
+def _area(b) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
 def shift(a, b, wh) -> float:
     """Whole-box movement from a to b as fraction of the frame: both edges must move the same way
     (a box that only grows, shrinks or merges with a neighbour has not moved)."""
@@ -107,6 +111,10 @@ class Tracker:
             for i in unmatched:
                 d = dets[i]
                 if d.group != t.group:
+                    continue
+                # a box that suddenly doubles or halves is another object, or two merged into one
+                ra = _area(d.box) / max(1.0, _area(t.box))
+                if not 0.5 <= ra <= 2.0:
                     continue
                 v = iou(t.box, d.box)
                 if v > best_iou:
