@@ -128,7 +128,10 @@ def main() -> None:
                 cv2.imwrite(str(out / name), draw(frame, dets, cam["exclude_zones"]))
                 events.append({"time": datetime.fromtimestamp(t).isoformat(timespec="seconds"), "group": trk.group,
                                "class": trk.name, "score": round(trk.best_score, 3), "track": trk.id,
-                               "travel": round(trk.travelled, 3), "image": f"replay:{tag}/{name}"})
+                               "travel": round(trk.travelled, 3), "box": [round(v) for v in trk.box],
+                               "first_box": [round(v) for v in trk.first_box],
+                               "ref_box": [round(v) for v in trk.ref_box] if trk.ref_box else None,
+                               "hits": trk.hits, "image": f"replay:{tag}/{name}"})
                 print("HÆNDELSE", json.dumps(events[-1], ensure_ascii=False), flush=True)
         cap.release()
     tracks = {}
