@@ -32,6 +32,15 @@ def moved(a, b, rel: float) -> bool:
     return abs(bx - ax) / w > rel or abs(by - ay) / h > rel
 
 
+def shift(a, b, wh) -> float:
+    """Whole-box movement from a to b as fraction of the frame: both edges must move the same way
+    (a box that only grows, shrinks or merges with a neighbour has not moved)."""
+    W, H = wh
+    def same(d1, d2):
+        return min(abs(d1), abs(d2)) if d1 * d2 > 0 else 0.0
+    return max(same(b[0] - a[0], b[2] - a[2]) / W, same(b[1] - a[1], b[3] - a[3]) / H)
+
+
 def travel(a, b, wh) -> float:
     """How far box b has travelled from box a, as fraction of the frame (largest of centre and
     bottom-centre shift, x relative to width, y relative to height)."""
@@ -139,7 +148,8 @@ class Tracker:
             t.misses = 0
             t.last_seen = now
             if frame_wh:
-                t.travelled = max(t.travelled, travel(t.ref_box or t.first_box, d.box, frame_wh))
+                f = shift if t.group == "vehicle" else travel
+                t.travelled = max(t.travelled, f(t.ref_box or t.first_box, d.box, frame_wh))
             if iou(t.ref_box or t.first_box, d.box) < float(leave_of(t.group)):
                 t.left_spot = True
             if moved(t.anchor or t.first_box, d.box, move_of(t.group)):

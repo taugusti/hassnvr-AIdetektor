@@ -143,3 +143,15 @@ def test_cars_side_by_side_flickering_do_not_swap():
         dets = [d for k, d in enumerate((a, b, c)) if (i + k) % 3 == 0]
         ev += tr.update(dets, now=t, **kw); t += 0.2
     assert ev == []
+
+
+def test_car_box_merging_with_neighbour_is_not_movement():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=5, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(640, 480), leave_iou=0.3)
+    for i in range(300):   # box alternates between one car and that car merged with the one below
+        box = (565, 95, 640, 210) if i % 4 else (565, 95, 640, 470)
+        ev += tr.update([Det(2, "car", "vehicle", 0.6, box)], now=t, **kw); t += 0.2
+    assert ev == []
