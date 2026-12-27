@@ -69,6 +69,7 @@ class Track:
                 "box": [round(v) for v in self.box], "age_s": round(time.time() - self.created, 1)}
 
 
+SMALL_AREA = 0.02        # boxes below this fraction of the frame may use nearest-neighbour matching
 STATIC_AFTER_S = 60      # a track that has stood still this long marks a "parked" spot
 STATIC_KEEP_S = 1800     # parked spots are remembered this long after last seen
 
@@ -101,16 +102,24 @@ class Tracker:
                 v = iou(t.box, d.box)
                 if v > best_iou:
                     best, best_iou = i, v
-            if best is None and frame_wh:
-                # fallback for fast or sparsely sampled objects (e.g. a hopping hare at 1 fps):
-                # nearest same-group detection within reach of the old box
-                bw, bh = t.box[2] - t.box[0], t.box[3] - t.box[1]
+            bw, bh = t.box[2] - t.box[0], t.box[3] - t.box[1]
+            if (best is None and frame_wh and t.group in ('animal', 'small_animal')
+                    and bw * bh < SMALL_AREA * frame_wh[0] * frame_wh[1]):
+                # fallback for small, fast or sparsely sampled animals (e.g. a hopping hare at 1 fps):
+                # nearest same-group detection within reach of the old box. Only for small objects –
+                # big ones (cars side by side) would jump to their neighbour.
                 reach = min(1.5 * max(bw, bh), 0.15 * frame_wh[0])
                 tcx, tcy = (t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2
                 best_d = reach
                 for i in unmatched:
                     d = dets[i]
                     if d.group != t.group:
+                        continue
+                    # never take a detection that belongs to another track or another parked spot
+                    if any(u is not t and u.group == d.group and iou(u.box, d.box) > 0.25 for u in self.tracks):
+                        continue
+                    if any(sp[0] == d.group and iou(sp[1], d.box) > 0.3 and iou(sp[1], t.box) < 0.3
+                           for sp in self.static):
                         continue
                     dw, dh = d.box[2] - d.box[0], d.box[3] - d.box[1]
                     if not (0.4 < (dw * dh) / max(1.0, bw * bh) < 2.5):

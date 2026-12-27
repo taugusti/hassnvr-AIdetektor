@@ -128,3 +128,18 @@ def test_animal_inside_person_is_dropped():
     dets = [Det(0, "person", "person", 0.8, (100, 100, 200, 300)),
             Det(16, "dog", "animal", 0.9, (110, 150, 190, 260))]
     assert [d.group for d in filter_dets(cam, 640, 480, dets)] == ["person"]
+
+
+def test_cars_side_by_side_flickering_do_not_swap():
+    tr = Tracker()
+    ev = []
+    t = 1000
+    kw = dict(min_hits=2, max_misses=5, move_rel=0.7, require_movement=True, min_travel=0.05,
+              frame_wh=(640, 480), leave_iou=0.3)
+    a = Det(2, "car", "vehicle", 0.6, (565, 30, 640, 95))
+    b = Det(2, "car", "vehicle", 0.6, (565, 95, 640, 210))
+    c = Det(2, "car", "vehicle", 0.6, (580, 155, 640, 470))
+    for i in range(600):         # each car seen only now and then
+        dets = [d for k, d in enumerate((a, b, c)) if (i + k) % 3 == 0]
+        ev += tr.update(dets, now=t, **kw); t += 0.2
+    assert ev == []
