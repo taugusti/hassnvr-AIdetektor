@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -42,6 +42,31 @@ def merge_animals(main: list[Det], wild: list[Det]) -> list[Det]:
         else:
             out.append(Det(w.cls, "animal (MD)", "animal", w.score, w.box))
     return out
+
+
+def track_pair(first: np.ndarray, last: np.ndarray, b0, b1, size: int = 480) -> np.ndarray:
+    """Two enlarged crops side by side – where the object was first seen and where it is now – of the same
+    window around both boxes, with the box drawn thin. Lets a reviewer see a small dark animal and that it moved."""
+    h, w = last.shape[:2]
+    x1, y1 = min(b0[0], b1[0]), min(b0[1], b1[1])
+    x2, y2 = max(b0[2], b1[2]), max(b0[3], b1[3])
+    side = max(x2 - x1, y2 - y1) * 1.6 + 40
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    side = min(side, w, h)
+    ax = int(min(max(0, cx - side / 2), w - side)); ay = int(min(max(0, cy - side / 2), h - side))
+    s = int(side)
+    out = []
+    for img, b, label in ((first, b0, "foerst"), (last, b1, "nu")):
+        if img.shape[:2] != (h, w):
+            img = cv2.resize(img, (w, h))
+        crop = img[ay:ay + s, ax:ax + s].copy()
+        f = size / max(1, s)
+        crop = cv2.resize(crop, (size, size), interpolation=cv2.INTER_CUBIC if f > 1 else cv2.INTER_AREA)
+        cv2.rectangle(crop, (int((b[0] - ax) * f), int((b[1] - ay) * f)), (int((b[2] - ax) * f), int((b[3] - ay) * f)),
+                      (0, 165, 255), 1)
+        cv2.putText(crop, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        out.append(crop)
+    return np.hstack([out[0], np.full((size, 6, 3), 255, np.uint8), out[1]])
 
 
 def filter_dets(cam: dict, w: int, h: int, dets: list[Det]) -> list[Det]:
@@ -249,6 +274,9 @@ class Engine:
         for d in dets:
             self.last_det[(cid, d.group)] = now
         new = track_update(tr, cam, dets, frame.shape[1], frame.shape[0], now)
+        for t in tr.tracks:
+            if t.first_frame is None and t.created == now and t.group in ("animal", "small_animal"):
+                t.first_frame = frame
         for t in new:
             # with quiet_seconds, a new track while the group is still on (someone already there) is no new event
             if float(gval(cam, t.group, "quiet_seconds")) > 0 and self.mqtt.state.get((cid, t.group)):
@@ -275,6 +303,16 @@ class Engine:
                 ev["image_rel"] = Path(ev["image"]).relative_to(Path(snap["path"])).as_posix()
             except ValueError:
                 pass
+            if track.first_frame is not None:
+                try:
+                    pair = track_pair(track.first_frame, frame, track.first_box, track.box)
+                    pp = Path(ev["image"]).with_name(Path(ev["image"]).stem + "-spor.jpg")
+                    cv2.imwrite(str(pp), pair, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                    ev["image_track_rel"] = Path(pp).relative_to(Path(snap["path"])).as_posix()
+                except (OSError, ValueError, cv2.error) as exc:
+                    LOG.warning("track image failed: %s", exc)
+        ev["travel"] = round(track.travelled, 3)
+        ev["seconds"] = round(now - track.created, 1)
         self.last_event[(cid, track.group)] = ev
         LOG.info("EVENT %s %s %s %.2f", cid, track.group, track.name, track.best_score)
         self.events.append(ev)
@@ -303,7 +341,8 @@ class Engine:
                     attrs = {"objects": [t.name for t in tracks], "score": max((t.best_score for t in tracks), default=0),
                              "count": len(tracks), "event_id": ev.get("id"), "event_ts": ev.get("ts"),
                              "event_class": ev.get("class"), "event_score": ev.get("score"),
-                             "image": ev.get("image_rel")} if on else None
+                             "image": ev.get("image_rel"), "image_track": ev.get("image_track_rel"),
+                             "travel": ev.get("travel"), "seconds": ev.get("seconds")} if on else None
                 self.mqtt.set_state(cid, g, on, attrs)
 
     def _load_events(self) -> None:

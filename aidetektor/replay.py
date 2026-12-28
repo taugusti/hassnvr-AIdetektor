@@ -18,7 +18,7 @@ import cv2
 
 from .config import Config, gval
 from .detector import Detector, draw
-from .engine import filter_dets, merge_animals, track_update
+from .engine import filter_dets, merge_animals, track_pair, track_update
 from .tracker import Tracker
 
 
@@ -112,6 +112,9 @@ def main() -> None:
                 raw = merge_animals(raw, wild_last[1])
             dets = filter_dets(cam, w, h, raw)
             new = track_update(tr, cam, dets, w, h, t)
+            for trk in tr.tracks:
+                if trk.first_frame is None and trk.created == t and trk.group in ("animal", "small_animal"):
+                    trk.first_frame = frame
             stamp = datetime.fromtimestamp(t).strftime("%H%M%S")
             for d in dets:
                 if d.group == "animal":
@@ -126,6 +129,9 @@ def main() -> None:
             for trk in new:
                 name = f"{stamp}-EVENT-{trk.group}-{trk.id}.jpg"
                 cv2.imwrite(str(out / name), draw(frame, dets, cam["exclude_zones"]))
+                if trk.first_frame is not None:
+                    cv2.imwrite(str(out / name.replace(".jpg", "-spor.jpg")),
+                                track_pair(trk.first_frame, frame, trk.first_box, trk.box))
                 events.append({"time": datetime.fromtimestamp(t).isoformat(timespec="seconds"), "group": trk.group,
                                "class": trk.name, "score": round(trk.best_score, 3), "track": trk.id,
                                "travel": round(trk.travelled, 3), "box": [round(v) for v in trk.box],

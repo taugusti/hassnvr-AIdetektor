@@ -75,6 +75,7 @@ class Track:
     confirmed: bool = False
     best_score: float = 0.0
     reported: bool = False             # event already raised for this track
+    first_frame: object = field(default=None, repr=False)   # picture where the track started (set by the engine)
 
     def as_dict(self) -> dict:
         return {"id": self.id, "group": self.group, "class": self.name, "score": round(self.best_score, 3),
