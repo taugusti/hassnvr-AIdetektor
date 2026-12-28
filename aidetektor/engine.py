@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -44,6 +44,16 @@ def merge_animals(main: list[Det], wild: list[Det]) -> list[Det]:
     return out
 
 
+def _enhance(img: np.ndarray) -> np.ndarray:
+    """Stretch brightness and local contrast (dark IR night crops)."""
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l = lab[:, :, 0]
+    lo, hi = np.percentile(l, 1), np.percentile(l, 99.5)
+    l = np.clip((l.astype(np.float32) - lo) * 255.0 / max(1.0, hi - lo), 0, 255).astype(np.uint8)
+    lab[:, :, 0] = cv2.createCLAHE(2.5, (4, 4)).apply(l)
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
 def track_pair(first: np.ndarray, last: np.ndarray, b0, b1, size: int = 480) -> np.ndarray:
     """Two enlarged crops side by side – where the object was first seen and where it is now – of the same
     window around both boxes, with the box drawn thin. Lets a reviewer see a small dark animal and that it moved."""
@@ -62,6 +72,7 @@ def track_pair(first: np.ndarray, last: np.ndarray, b0, b1, size: int = 480) -> 
         crop = img[ay:ay + s, ax:ax + s].copy()
         f = size / max(1, s)
         crop = cv2.resize(crop, (size, size), interpolation=cv2.INTER_CUBIC if f > 1 else cv2.INTER_AREA)
+        crop = _enhance(crop)
         cv2.rectangle(crop, (int((b[0] - ax) * f), int((b[1] - ay) * f)), (int((b[2] - ax) * f), int((b[3] - ay) * f)),
                       (0, 165, 255), 1)
         cv2.putText(crop, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
