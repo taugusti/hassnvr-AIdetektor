@@ -28,7 +28,7 @@ class BufferHandler(logging.Handler):
 
 EDITABLE = {"enabled": bool, "name": str, "classes": list, "fps": float, "min_score": float, "min_hits": int,
             "move_rel": float, "require_movement": bool, "hold_seconds": float, "min_area": float,
-            "max_area": float, "min_travel": float, "leave_iou": float, "exclude_zones": list, "groups": dict, "wildlife": bool, "wildlife_fps": float, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
+            "max_area": float, "min_travel": float, "leave_iou": float, "quiet_seconds": float, "exclude_zones": list, "groups": dict, "wildlife": bool, "wildlife_fps": float, "type": str, "host": str, "url": str, "username": str, "rtsp_port": int}
 GROUPS = {"person", "vehicle", "animal", "small_animal"}
 
 
@@ -123,7 +123,8 @@ def build(engine: Engine) -> FastMCP:
         require_movement, hold_seconds, min_area, max_area (largest box, fraction of frame),
         min_travel (fraction of the frame an object must cross before an event; default 0.05),
         leave_iou (object must overlap its start spot - or the parked spot it was found on - less than this;
-        1.01 = off, e.g. 0.3 for cars), exclude_zones (list of polygons, each a list of [x,y] in 0..1;
+        1.01 = off, e.g. 0.3 for cars), quiet_seconds (stay on until nothing of the group has been seen for this long,
+        and no new events meanwhile; 0 = off), exclude_zones (list of polygons, each a list of [x,y] in 0..1;
         an object whose bottom-centre is inside is ignored), wildlife (true = also run MegaDetector for animals), wildlife_fps (default 1), groups (per-group overrides of min_score, min_hits,
         move_rel, hold_seconds, min_area, max_area, min_travel, leave_iou, e.g. {"animal": {"min_score": 0.3, "hold_seconds": 60}}).
         Saved to config.yaml and applied at once."""

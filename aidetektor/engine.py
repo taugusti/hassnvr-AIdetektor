@@ -19,7 +19,7 @@ from .mqtt import Mqtt
 from .tracker import Tracker
 
 LOG = logging.getLogger("engine")
-VERSION = "0.5.3"
+VERSION = "0.6.0"
 
 
 def point_in_poly(x: float, y: float, poly: list[list[float]]) -> bool:
@@ -117,6 +117,8 @@ class Engine:
         self.events_path = cfg.root / "events.jsonl"
         self._load_events()
         sec = cfg.secrets
+        self.last_det: dict[tuple, float] = {}     # (camera, group) -> last time any filtered detection was seen
+        self.last_event: dict[tuple, dict] = {}    # (camera, group) -> newest event (for MQTT attributes)
         self.mqtt = Mqtt(cfg.data["mqtt"], sec.get("mqtt_user", ""), sec.get("mqtt_password", ""))
         self.lock = threading.RLock()
         self.loops = 0
@@ -244,8 +246,13 @@ class Engine:
         dets = self.filter(cid, frame, raw)
         self.last_dets[cid] = dets
         tr = self.trackers.setdefault(cid, Tracker())
+        for d in dets:
+            self.last_det[(cid, d.group)] = now
         new = track_update(tr, cam, dets, frame.shape[1], frame.shape[0], now)
         for t in new:
+            # with quiet_seconds, a new track while the group is still on (someone already there) is no new event
+            if float(gval(cam, t.group, "quiet_seconds")) > 0 and self.mqtt.state.get((cid, t.group)):
+                continue
             self._event(cid, frame, dets, t, now)
 
     def _event(self, cid, frame, dets, track, now) -> None:
@@ -263,6 +270,12 @@ class Engine:
                 ev["image"] = str(p)
             except OSError as exc:
                 LOG.warning("snapshot failed: %s", exc)
+        if ev["image"]:
+            try:
+                ev["image_rel"] = Path(ev["image"]).relative_to(Path(snap["path"])).as_posix()
+            except ValueError:
+                pass
+        self.last_event[(cid, track.group)] = ev
         LOG.info("EVENT %s %s %s %.2f", cid, track.group, track.name, track.best_score)
         self.events.append(ev)
         try:
@@ -280,10 +293,17 @@ class Engine:
             for g in cam["classes"]:
                 tracks = active.get(g, [])
                 on = bool(tracks)
+                quiet = float(gval(cam, g, "quiet_seconds"))
+                was_on = bool(self.mqtt.state.get((cid, g)))
+                if not on and was_on and quiet > 0 and now - self.last_det.get((cid, g), 0) <= quiet:
+                    on = True          # still something of this kind in the picture within quiet_seconds
                 attrs = None
-                if on or self.mqtt.state.get((cid, g)):
+                if on or was_on:
+                    ev = self.last_event.get((cid, g)) or {}
                     attrs = {"objects": [t.name for t in tracks], "score": max((t.best_score for t in tracks), default=0),
-                             "count": len(tracks)} if on else None
+                             "count": len(tracks), "event_id": ev.get("id"), "event_ts": ev.get("ts"),
+                             "event_class": ev.get("class"), "event_score": ev.get("score"),
+                             "image": ev.get("image_rel")} if on else None
                 self.mqtt.set_state(cid, g, on, attrs)
 
     def _load_events(self) -> None:
