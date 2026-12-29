@@ -52,7 +52,7 @@ CAMERAS = {
 
 def free(port: int) -> None:
     with socket.socket() as s:
-        assert s.connect_ex(("127.0.0.1", port)) != 0, f"port {port} er optaget"
+        assert s.connect_ex(("127.0.0.1", port)) != 0, f"port {port} is in use"
 
 
 def wait_for(fn, timeout=30, step=0.5, what="betingelse"):
@@ -173,7 +173,7 @@ class World:
         self.detector = subprocess.Popen([sys.executable, "-m", "aidetektor", "--root", self.root], cwd=REPO,
                                          stdout=log, stderr=log)
         wait_for(lambda: urllib.request.urlopen(f"http://127.0.0.1:{MCP_PORT}/health", timeout=2).read() == b"ok",
-                 90, 1, "detektoren svarer på /health")
+                 90, 1, "the detector answers on /health")
 
     def stop_detector(self) -> None:
         if self.detector and self.detector.poll() is None:
@@ -248,7 +248,7 @@ def world():
         json.dump({"mcp_token": TOKEN, "camera_password": CAM_PASSWORD}, f)
     w.start_detector()
     wait_for(lambda: all(c.get("connected") for k, c in mcp_call("status")[0]["cameras"].items() if k != "ude"),
-             60, 2, "kameraerne er forbundet")
+             60, 2, "the cameras are connected")
     try:
         yield w
     finally:
@@ -289,8 +289,8 @@ def pytest_sessionfinish(session, exitstatus):
     except Exception:  # noqa: BLE001
         pass
     ok = sum(r["outcome"] == "passed" for r in RESULTS)
-    lines = [f"# Accepttest hassnvr-AIdetektor {ver} – resultat {time.strftime('%Y-%m-%d %H:%M')}", "",
-             f"**{ok} af {len(RESULTS)} bestået**", "", "| Test | Resultat | Tid | Fejl |", "|---|---|---|---|"]
+    lines = [f"# Acceptance test hassnvr-AIdetektor {ver} – result {time.strftime('%Y-%m-%d %H:%M')}", "",
+             f"**{ok} of {len(RESULTS)} passed**", "", "| Test | Result | Time | Failure |", "|---|---|---|---|"]
     for r in RESULTS:
         lines.append(f"| {r['doc']} | {'✅' if r['outcome'] == 'passed' else '❌'} | {r['secs']} s | "
                      f"{r['msg'].replace('|', '/')} |")

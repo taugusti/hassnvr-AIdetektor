@@ -1,16 +1,18 @@
-# Del 2 – røgtest på NUC'en (efter opdatering)
+# Part 2 – smoke test on the NUC (after an update)
 
-Køres af Claude med detektorens MCP-værktøjer (`hassnvr-aidetektor`) og Home Assistant (ha-mcp, Omøvænget).
+Run by Claude with the detector's MCP tools (`hassnvr-aidetektor`) and Home Assistant (ha-mcp, Omøvænget). Every item
+must pass. If one fails, Claude fixes it, makes a new version and runs part 1 and this smoke test again, before
+reporting the version as done.
 
-| ID | Tjek | Hvordan | Forventet |
+| ID | Check | How | Expected |
 |---|---|---|---|
-| L-N1 | Version | `status` | `version` = `VERSION` i `aidetektor/engine.py` på main |
-| L-N2 | Model kører på grafikken | `status` | `device` = GPU, `infer_ms_per_frame` > 0, `main_fps` > 0 |
-| L-N3 | Kameraer forbundet | `status` | alle aktive kameraer `connected`, undtagen kendte offline (p.t. Vest .52) |
+| L-N1 | Version | `status` | `version` = `VERSION` in `aidetektor/engine.py` on main |
+| L-N2 | The model runs on the graphics | `status` | `device` = GPU, `infer_ms_per_frame` > 0, `main_fps` > 0 |
+| L-N3 | Cameras connected | `status` | all active cameras `connected`, except known offline ones (currently Vest .52) |
 | L-N4 | MQTT | `status` | `mqtt.connected = true` |
-| L-N5 | Entiteter i HA | ha-mcp `ha_search binary_sensor.hassnvr_aidetektor` | alle findes og er ikke `unavailable` |
-| L-N6 | hassnvr lytter | hassnvr `api/status` | `events.connected`, detektorens sensorer i `events.entities` |
-| L-N7 | Billede | `snapshot` af ét kamera | et billede |
-| L-N8 | Hændelser | `recent_events limit=5` | svarer (liste, evt. tom) |
-| L-N9 | Ingen fejl | `logs contains=Traceback` | tom |
-| L-N10 | Opdatering virkede | `job_status update` | sidste linje uden fejl (kun efter `update`) |
+| L-N5 | Entities in HA | ha-mcp `ha_search binary_sensor.hassnvr_aidetektor` | all exist and none is `unavailable` |
+| L-N6 | hassnvr listens | hassnvr `api/status` | `events.connected`, the detector's sensors in `events.entities` |
+| L-N7 | Picture | `snapshot` of one camera | a picture |
+| L-N8 | Events | `recent_events limit=5` | answers (a list, possibly empty) |
+| L-N9 | No errors | `logs contains=Traceback` | empty |
+| L-N10 | The update worked | `job_status update` | last line without errors (only after `update`) |
